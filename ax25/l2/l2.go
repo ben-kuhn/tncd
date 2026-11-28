@@ -824,7 +824,6 @@ func (t *Table) ackFrames(c *Conn, nr uint8) {
 	} else {
 		c.t1 = cancelTimer(c.t1)
 	}
-	t.drainOutbound(c)
 }
 
 // updateSRTT updates smoothed RTT and variance per Karn's algorithm (RFC 2988).
@@ -1288,6 +1287,7 @@ func (t *Table) dispatchI(port int, f *ax25.Frame, src, dst string) {
 	// I-frames carry N(R) which implicitly ACKs our sent frames (always first).
 	// Mirrors tncd.py:1783-1784.
 	t.ackFrames(c, f.NR)
+	t.drainOutbound(c)
 
 	pp := t.portParams(port)
 	expectedNS := c.recvSeq
@@ -1466,6 +1466,7 @@ func (t *Table) dispatchS(port int, f *ax25.Frame, src, dst string) {
 				t.sendFrame(c.Port, rf)
 			}
 		}
+		t.drainOutbound(c) // new data goes after the requested frame
 		return // SREJ has no REJ/RR busy semantics beyond the above
 	}
 
@@ -1501,6 +1502,10 @@ func (t *Table) dispatchS(port int, f *ax25.Frame, src, dst string) {
 			c.t1Polls = 0
 		}
 	}
+
+	// 5. New data only after any rejected frames have been retransmitted: a
+	// REJ that also advances N(R) must not send N(S)+1 before resending N(R).
+	t.drainOutbound(c)
 
 	// Poll-response side: if P=1, respond with RR F=1.
 	// Defer via Hooks.Defer so that any I-frames already queued on the event
