@@ -217,6 +217,11 @@ func (c *client) SendAGWPE(port uint8, kind byte, pid uint8, from, to string, da
 	}
 	select {
 	case c.writeCh <- pkt:
+		/* Outbound traffic counts as activity too. A receive-only client
+		 * (e.g. a Winlink download) sends nothing for minutes while the
+		 * bridge feeds it frames; counting only inbound reads made the
+		 * idle sweep close active downloads. */
+		c.lastActivity = time.Now()
 		c.mu.Unlock()
 	default:
 		c.mu.Unlock()
@@ -249,7 +254,7 @@ func (c *client) RegisteredCalls() map[string]bool {
 	return c.registeredCalls
 }
 
-// LastActivity returns the time of the last received data.
+// LastActivity returns the time of the last traffic in either direction.
 func (c *client) LastActivity() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()

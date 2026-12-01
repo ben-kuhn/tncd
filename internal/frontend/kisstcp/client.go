@@ -31,7 +31,7 @@ func newClient(s *Server, conn net.Conn) *client {
 	return &client{s: s, conn: conn, writeCh: make(chan []byte, 256), lastActivity: time.Now()}
 }
 
-// LastActivity returns the time of the last received data.
+// LastActivity returns the time of the last traffic in either direction.
 func (c *client) LastActivity() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -48,6 +48,10 @@ func (c *client) enqueue(frame []byte) {
 	}
 	select {
 	case c.writeCh <- frame:
+		/* Outbound traffic counts as activity too: a receive-only client
+		 * is silent for minutes during a download while the bridge feeds
+		 * it frames, and must not be reaped as idle. */
+		c.lastActivity = time.Now()
 		c.mu.Unlock()
 	default:
 		c.mu.Unlock()
