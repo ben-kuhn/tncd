@@ -81,6 +81,18 @@ type Conn struct {
 	// v2.2 fallback state
 	triedFallback bool // true once a v2.2 connect has downgraded to mod-8
 
+	// setupRetransmits counts repeated SABM/SABME received on an ALREADY
+	// Connected session before the peer has delivered any data (recvSeq==0).
+	// Such a frame is the peer re-sending its connect because it never heard our
+	// UA — harmless once or twice, but a deaf peer (hears us fine on its own
+	// receiver's terms, but we never get its acks, or it simply ignores the UA)
+	// re-sends forever. Each one used to re-indicate / reset the link, so the
+	// session zombied in the table and RMS was churned a B2F session per SABM.
+	// We now count them and, past N2, declare the link dead and reap it — the
+	// AX.25-correct "give up after N2 unanswered" applied to the setup phase.
+	// Reset on every genuine (re)establish (via resetSeqs).
+	setupRetransmits int
+
 	// SREJ selective repeat (v2.2, phase 3.5)
 	xidPending  bool              // we sent an XID command and await its response
 	srejEnabled bool              // negotiated SREJ receiver mode active
@@ -146,4 +158,5 @@ func (c *Conn) resetSeqs() {
 	c.srejEnabled = false
 	c.rxBuf = make(map[uint8]rxEntry)
 	c.srejSent = make(map[uint8]bool)
+	c.setupRetransmits = 0
 }

@@ -19,13 +19,13 @@ const ax25Overhead = 20
 // PortParams holds the T1/T2/T3 timing and window parameters for one port.
 // Derived from ota_baudrate via DeriveParams (tncd.py:1068-1087).
 type PortParams struct {
-	MaxWindow   int
-	Paclen      int // per-port max I-frame info (N1); <=0 means maxIFrameInfo
+	MaxWindow int
+	Paclen    int // per-port max I-frame info (N1); <=0 means maxIFrameInfo
 	// T1Floor is the shortest T1 the RTT estimator may settle on: the time it
 	// physically takes to put the outstanding window on the air and get an
 	// answer back. Retransmitting sooner than this cannot be correct -- the
 	// data has not finished being transmitted yet.
-	T1Floor time.Duration
+	T1Floor     time.Duration
 	N2Retry     int
 	T1          time.Duration // data-phase retransmit: max(3s, 2*(window*frameTime + 1s))
 	T1Setup     time.Duration // connection-phase retransmit base (FRACK); 0 means defaultT1Setup
@@ -998,6 +998,30 @@ func (t *Table) PortOffline(port int) {
 
 // --- Frame dispatch handlers ---
 
+// signalReplacedSession fires a Disconnected hook for an already-established
+// link that an incoming SABM/SABME is about to reset in place. A reconnect that
+// arrives with no DISC on the air otherwise leaks a session at the frontend
+// client: the client (e.g. RMS Packet) is handed a fresh connect per reconnect
+// and is never told the previous one ended, so sessions pile up until it
+// refuses new connections and the peer loops.
+//
+// Gated on the link having carried at least one I-frame (sendSeq/recvSeq moved)
+// so a bare SABM retransmit that precedes any data does not churn hook pairs.
+func (t *Table) signalReplacedSession(c *Conn) {
+	if c == nil || c.Owner == nil {
+		return
+	}
+	if c.State != Connected && c.State != Disconnecting {
+		return
+	}
+	if c.sendSeq == 0 && c.recvSeq == 0 {
+		return
+	}
+	if t.hooks.Disconnected != nil {
+		t.hooks.Disconnected(c)
+	}
+}
+
 // dispatchSABM handles an incoming SABM (tncd.py:1844-1912).
 func (t *Table) dispatchSABM(port int, f *ax25.Frame, src, dst string) {
 	// Overheard-frame suppression: if this pair has a connection on a
@@ -1020,34 +1044,9 @@ func (t *Table) dispatchSABM(port int, f *ax25.Frame, src, dst string) {
 	incomingVia := addrSliceToStrings(f.Via)
 	returnVia := reversed(incomingVia)
 
-	// Get or create the connection (local=dst, remote=src).
-	c := t.getOrCreate(port, dst, src)
-	if c == nil {
-		// Connection limit — reject with DM (tncd.py:1865-1873).
-		dm := respFrame(src, dst, returnVia, ax25.DM, f.PF)
-		t.sendFrame(port, dm)
-		return
-	}
-
-	// Send UA response echoing P flag (tncd.py:1875-1883).
-	ua := respFrame(src, dst, returnVia, ax25.UA, f.PF)
-	t.sendFrame(port, ua)
-
-	// Full state reset (tncd.py:1884-1896). SABM always establishes mod-8,
-	// even on a conn a previous SABME left at mod-128.
-	c.Via = returnVia
-	t.enterConnected(c)
-	c.modulo = 8
-	c.resetSeqs()
-	c.t1 = cancelTimer(c.t1)
-	c.t2 = cancelTimer(c.t2)
-	c.t3 = cancelTimer(c.t3)
-
-	// Notify hook (tncd.py:1907-1912).
-	if t.hooks.Connected != nil {
-		c.incoming = true
-		t.hooks.Connected(c, true)
-	}
+	// SABM always establishes mod-8, even on a conn a previous SABME left at
+	// mod-128 (tncd.py:1884-1896).
+	t.establishIncoming(port, f, src, dst, returnVia, 8)
 }
 
 // dispatchSABME handles SABME (tncd.py:1686-1695 for the DM-reject path;
@@ -1075,24 +1074,97 @@ func (t *Table) dispatchSABME(port int, f *ax25.Frame, src, dst string) {
 		t.sendFrame(port, dm)
 		return
 	}
-	// Accept mod-128. Mirror dispatchSABM but set modulo = 128.
+	// Accept mod-128. Shares the establish / retransmit-dedup path with
+	// dispatchSABM, differing only in the modulo.
 	incomingVia := addrSliceToStrings(f.Via)
 	returnVia := reversed(incomingVia)
+	t.establishIncoming(port, f, src, dst, returnVia, 128)
+}
+
+// establishIncoming completes an incoming SABM/SABME: it answers UA and, unless
+// the frame is a bare retransmit of a connect we have ALREADY accepted and
+// indicated, (re)establishes the session and fires the Connected hook. modulo
+// is 8 for SABM, 128 for SABME.
+func (t *Table) establishIncoming(port int, f *ax25.Frame, src, dst string, returnVia []string, modulo uint8) {
+	// Get or create the connection (local=dst, remote=src).
 	c := t.getOrCreate(port, dst, src)
 	if c == nil {
+		// Connection limit — reject with DM (tncd.py:1865-1873).
 		dm := respFrame(src, dst, returnVia, ax25.DM, f.PF)
 		t.sendFrame(port, dm)
 		return
 	}
+
+	// Decide BEFORE mutating c whether this SABM(E) is a retransmit of a connect
+	// we have already indicated, rather than a genuine reconnect. AX.25 carries
+	// no session identifier, so the two are indistinguishable except by state:
+	// the discriminator is c.recvSeq == 0, meaning the PEER has delivered no
+	// I-frame and is still in connection setup — it simply never heard our UA.
+	// (Our own banner I-frames may already have gone out, so c.sendSeq is NOT a
+	// reliable signal.)
+	//
+	// In that case re-answer the UA (the peer retransmitted because it missed
+	// the first) but do NOT re-indicate the session: a second Connected hook
+	// makes an application such as RMS Packet open a second session on the one
+	// address pair and inject a duplicate protocol banner mid-stream, which the
+	// remote then rejects ("unexpected protocol line"). recvSeq == 0 is the WHOLE
+	// discriminator — not, as a first attempt had it, recvSeq == 0 && modulo
+	// unchanged: a peer doing the standard v2.2→v2.0 fallback sends SABME, misses
+	// the UA, and re-sends as SABM, flipping modulo 128→8 while recvSeq is still
+	// 0. Gating on the modulo routed that into the full re-establish below, which
+	// re-fired Connected and reset the link's timers on every flip; a peer that
+	// could never complete then piled up a session every few seconds until the
+	// client's stream pool exhausted and the gateway went deaf. Adopt whatever
+	// modulo the peer now wants and leave the established session alone.
+	//
+	// Do NOT proactively retransmit the outstanding banner here. Each SABM(E)
+	// resets the peer's V(R); re-pushing the banner on every one produced a burst
+	// of duplicate copies the peer re-delivered after each reset — the same
+	// rejection, one layer down. Any unacked banner frames are redelivered by
+	// normal T1 retransmission from N(S)=lastAcked at an RTT-paced cadence, which
+	// is the only path that ever re-sent them, so dropping the explicit push
+	// loses no delivery and removes the storm.
+	if c.State == Connected && c.recvSeq == 0 {
+		c.modulo = modulo
+		c.setupRetransmits++
+		// A peer that has re-sent its connect more than N2 times without ever
+		// acking our UA or delivering a frame is not going to. Reap the session
+		// rather than hold a table slot and re-UA it forever: AX.25's "give up
+		// after N2" (see t1Expired) applied to the setup phase. Local cleanup
+		// only — no on-air DISC/DM, since the peer is plainly not hearing us.
+		if n2 := t.portParams(port).N2Retry; n2 > 0 && c.setupRetransmits > n2 {
+			if t.hooks.Disconnected != nil {
+				t.hooks.Disconnected(c)
+			}
+			t.removeConn(c)
+			return
+		}
+		ua := respFrame(src, dst, returnVia, ax25.UA, f.PF)
+		t.sendFrame(port, ua)
+		return
+	}
+
+	// A reconnect that lands on an already-established, owned session (no DISC on
+	// the air) must not silently replace it — tell the client the old one ended
+	// first, or the client leaks a session per reconnect. No-op unless an I-frame
+	// has moved (signalReplacedSession's own guard), which the short-circuit
+	// above has already excluded for the recvSeq == 0 case.
+	t.signalReplacedSession(c)
+
+	// Send UA response echoing P flag (tncd.py:1875-1883).
 	ua := respFrame(src, dst, returnVia, ax25.UA, f.PF)
 	t.sendFrame(port, ua)
+
+	// Full state reset (tncd.py:1884-1896).
 	c.Via = returnVia
 	t.enterConnected(c)
-	c.modulo = 128
+	c.modulo = modulo
 	c.resetSeqs()
 	c.t1 = cancelTimer(c.t1)
 	c.t2 = cancelTimer(c.t2)
 	c.t3 = cancelTimer(c.t3)
+
+	// Notify hook (tncd.py:1907-1912).
 	if t.hooks.Connected != nil {
 		c.incoming = true
 		t.hooks.Connected(c, true)
@@ -1467,7 +1539,7 @@ func (t *Table) dispatchS(port int, f *ax25.Frame, src, dst string) {
 			}
 		}
 		t.drainOutbound(c) // new data goes after the requested frame
-		return // SREJ has no REJ/RR busy semantics beyond the above
+		return             // SREJ has no REJ/RR busy semantics beyond the above
 	}
 
 	// 2. RNR/RR busy-flag update.

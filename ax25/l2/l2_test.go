@@ -898,8 +898,8 @@ func TestT1FloorRespectsLinkSpeed(t *testing.T) {
 		baud      int
 		wantFloor time.Duration
 	}{
-		{1200, 6 * time.Second},  // must be well above the flat 3s
-		{9600, 3 * time.Second},  // fast links keep the old floor
+		{1200, 6 * time.Second}, // must be well above the flat 3s
+		{9600, 3 * time.Second}, // fast links keep the old floor
 		{19200, 3 * time.Second},
 	} {
 		p := DeriveParams(tc.baud, 3, 10, 180)
@@ -936,5 +936,193 @@ func TestSRTTNeverSinksBelowTheLinkFloor(t *testing.T) {
 		t.Errorf("t1Value = %v after 20 fast samples, want >= the link floor %v -- "+
 			"the estimator sized the data phase from handshake traffic",
 			c.t1Value, params.T1Floor)
+	}
+}
+
+// TestSABMERetransmitDoesNotDoubleIndicate is the regression test for the
+// double-session bug: the repeater was identifying, Direwolf could not key so it
+// cached our first UA for ~10s, the peer's T1 fired and it retransmitted the
+// SABME. A bare retransmit before any data must be re-answered with a UA but
+// must NOT fire a second Connected (which made RMS Packet open a second B2F
+// session on the one address pair).
+func TestSABMERetransmitDoesNotDoubleIndicate(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf)) // retransmit
+
+	if len(rec.connected) != 1 {
+		t.Fatalf("connected = %v, want exactly one indication for a bare retransmit", rec.connected)
+	}
+	if rec.disconnected != 0 {
+		t.Fatalf("disconnected = %d, want 0 (no session was replaced)", rec.disconnected)
+	}
+	if ua := countType(rec, ax25.UA); ua != 2 {
+		t.Fatalf("UAs = %d, want 2 (both SABMEs must be answered)", ua)
+	}
+	if c := tbl.Get(0, "KU0HN-10", "N0CALL-2"); c == nil || c.State != Connected {
+		t.Fatalf("conn = %+v, want still Connected", c)
+	}
+}
+
+// TestSABMERetransmitAfterBannerDoesNotDoubleIndicate reproduces the live
+// W8HHF-11 failure: tncd answers the SABME and immediately pushes banner
+// I-frames (sendSeq advances), but the peer never heard the UA and retransmits
+// the SABME. recvSeq is still 0 (the peer has delivered nothing), so this is a
+// connect retransmit, not a reconnect: tncd must re-answer the UA but must NOT
+// fire a second Connected (which made RMS emit a second [WL2K-...] banner
+// mid-stream and the client bail). It must also NOT re-push the banner on the
+// SABME itself — that duplicate is what the peer re-delivers after its reset;
+// T1 retransmission redelivers the unacked banner instead. (Gating on sendSeq==0
+// was the first cut's bug; re-pushing the banner per SABME was the second.)
+func TestSABMERetransmitAfterBannerDoesNotDoubleIndicate(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	// Server pushes its login banner -> I-frames go out, sendSeq advances.
+	tbl.SendData(c, 0xF0, []byte("[WL2K-5.0-B2FWIHJM$]"))
+	tbl.SendData(c, 0xF0, []byte(";PQ: 12345678"))
+	if c.sendSeq == 0 {
+		t.Fatal("precondition: banner should have advanced sendSeq")
+	}
+	iBefore := countType(rec, ax25.I)
+	// Peer never heard the UA; it retransmits the SABME. recvSeq is still 0.
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+
+	if len(rec.connected) != 1 {
+		t.Fatalf("connected = %v, want exactly ONE indication (retransmit, not reconnect)", rec.connected)
+	}
+	if rec.disconnected != 0 {
+		t.Fatalf("disconnected = %d, want 0", rec.disconnected)
+	}
+	if ua := countType(rec, ax25.UA); ua != 2 {
+		t.Fatalf("UAs = %d, want 2 (both SABMEs answered)", ua)
+	}
+	if iAfter := countType(rec, ax25.I); iAfter != iBefore {
+		t.Fatalf("I-frames before=%d after=%d: the banner must NOT be re-pushed on the SABME retransmit (T1 redelivers it)", iBefore, iAfter)
+	}
+	if c.recvSeq != 0 {
+		t.Fatalf("recvSeq = %d, want 0", c.recvSeq)
+	}
+}
+
+// TestSABMERetransmitStormDoesNotRepushBanner is the regression test for the
+// 2026-11-20 W8HHF-11 failure. On a laggy/contended link (a live WIRES-X net plus
+// the HRI-200 Analog<->Digital switch latency) the peer re-sends SABME several
+// times before it registers our UA, and each SABME resets its V(R). tncd must
+// answer every one with a UA, but must NOT re-push the banner per SABME: that
+// burst of duplicate banner copies is what the peer re-delivers after each reset,
+// reproducing "Got unexpected protocol line" one layer below the double-session
+// bug. The banner goes out once on connect; unacked, it is redelivered by T1 (not
+// by each incoming SABME), so no new I-frames appear across the storm.
+func TestSABMERetransmitStormDoesNotRepushBanner(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	// Server pushes its login banner once -> I-frames go out, sendSeq advances.
+	tbl.SendData(c, 0xF0, []byte("[WL2K-5.0-B2FWIHJM$]"))
+	tbl.SendData(c, 0xF0, []byte(";PQ: 12345678"))
+	bannerIs := countType(rec, ax25.I)
+	if bannerIs == 0 {
+		t.Fatal("precondition: banner I-frames should have gone out")
+	}
+	// Three more SABME retransmits over a laggy link; the peer has delivered no
+	// I-frame, so recvSeq stays 0 and every one is a connect retransmit.
+	for i := 0; i < 3; i++ {
+		tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	}
+
+	if len(rec.connected) != 1 {
+		t.Fatalf("connected = %v, want exactly one (a storm of retransmits, not reconnects)", rec.connected)
+	}
+	if rec.disconnected != 0 {
+		t.Fatalf("disconnected = %d, want 0", rec.disconnected)
+	}
+	if ua := countType(rec, ax25.UA); ua != 4 {
+		t.Fatalf("UAs = %d, want 4 (initial SABME + 3 retransmits all answered)", ua)
+	}
+	if iAfter := countType(rec, ax25.I); iAfter != bannerIs {
+		t.Fatalf("I-frames = %d, want %d: the banner must not be re-pushed per SABME (T1 redelivers)", iAfter, bannerIs)
+	}
+	if c.recvSeq != 0 {
+		t.Fatalf("recvSeq = %d, want 0", c.recvSeq)
+	}
+}
+
+// TestSABMRetransmitDoesNotDoubleIndicate is the mod-8 mirror.
+func TestSABMRetransmitDoesNotDoubleIndicate(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf))
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf)) // retransmit
+
+	if len(rec.connected) != 1 {
+		t.Fatalf("connected = %v, want exactly one indication", rec.connected)
+	}
+	if rec.disconnected != 0 {
+		t.Fatalf("disconnected = %d, want 0", rec.disconnected)
+	}
+	if ua := countType(rec, ax25.UA); ua != 2 {
+		t.Fatalf("UAs = %d, want 2", ua)
+	}
+}
+
+// TestSABMReconnectAfterDataReindicates: once an I-frame has moved, a fresh
+// SABM is a genuine reconnect, not a retransmit. The client must be told the
+// old session ended (Disconnected) and the new one began (Connected), and the
+// sequence state must reset.
+func TestSABMReconnectAfterDataReindicates(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf))
+	// Peer sends one I-frame: recvSeq moves off zero, so data has flowed.
+	tbl.OnFrame(0, mkFrame(ax25.I, "N0CALL-2", "KU0HN-10", ns(0), nr(0), info([]byte("hi"))))
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	if c == nil || c.recvSeq != 1 {
+		t.Fatalf("after I-frame: conn=%+v (recvSeq should be 1)", c)
+	}
+	c.Owner = "client"                                             // the frontend owns it; signalReplacedSession gates on this
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf)) // reconnect
+
+	if len(rec.connected) != 2 {
+		t.Fatalf("connected = %v, want two indications (reconnect re-indicates)", rec.connected)
+	}
+	if rec.disconnected != 1 {
+		t.Fatalf("disconnected = %d, want 1 (old session was replaced)", rec.disconnected)
+	}
+	if c.recvSeq != 0 || c.sendSeq != 0 {
+		t.Fatalf("after reconnect: sendSeq=%d recvSeq=%d, want both reset to 0", c.sendSeq, c.recvSeq)
+	}
+}
+
+// TestSABMAfterSABMEFallbackIsRetransmitNotReconnect: a mod-128 session followed
+// by a mod-8 SABM with NO data in flight (recvSeq==0) is the peer doing the
+// standard v2.2→v2.0 fallback — it missed our UA and is re-sending its connect as
+// SABM. It is NOT a renegotiation. Re-indicating here (as the code once did,
+// gating the retransmit-dedup on the modulo matching) opened a fresh B2F session
+// on every fallback, and a deaf peer flipping SABME/SABM piled up sessions until
+// RMS's streams were exhausted — the 2026-11-24 W8HHF-10 wedge. So: adopt mod-8,
+// re-answer the UA, but DO NOT re-indicate and DO NOT tear down.
+func TestSABMAfterSABMEFallbackIsRetransmitNotReconnect(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf)) // mod-128
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	if c == nil || c.modulo != 128 {
+		t.Fatalf("after SABME: conn=%+v, want modulo 128", c)
+	}
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf)) // downgrade to mod-8
+
+	if len(rec.connected) != 1 {
+		t.Fatalf("connected = %v, want ONE indication (fallback is a retransmit, not a reconnect)", rec.connected)
+	}
+	if rec.disconnected != 0 {
+		t.Fatalf("disconnected = %d, want 0 (no session to tear down — no data moved)", rec.disconnected)
+	}
+	if c.modulo != 8 {
+		t.Fatalf("modulo = %d after SABM, want 8 (fallback adopted)", c.modulo)
+	}
+	if n := countType(rec, ax25.UA); n != 2 {
+		t.Fatalf("UA count = %d, want 2 (one per SABME/SABM — peer must still be answered)", n)
 	}
 }
