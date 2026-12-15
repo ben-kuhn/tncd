@@ -55,6 +55,36 @@ func TestPacerIdleChannelDoesNotDelay(t *testing.T) {
 	}
 }
 
+// The configured max frame sizes the lead budget; zero keeps the legacy
+// 256+20 behavior for existing callers.
+func TestPacerUsesConfiguredMaxFrameBytes(t *testing.T) {
+	small := newPacer(Params{OTABaud: 1200})
+	large := newPacer(Params{OTABaud: 1200, MaxFrameBytes: 1024 + 20})
+	if got, want := small.maxLead(), small.airTime(256+20); got < want-10*time.Millisecond || got > want+10*time.Millisecond {
+		t.Fatalf("default maxLead = %v, want airTime(276) = %v", got, want)
+	}
+	if got, want := large.maxLead(), large.airTime(1024+20); got < want-10*time.Millisecond || got > want+10*time.Millisecond {
+		t.Fatalf("large maxLead = %v, want airTime(1044) = %v", got, want)
+	}
+}
+
+// A 1 KiB frame must be paced as one 1 KiB frame, not against the legacy
+// 276-byte lead budget: the first two fit the one-frame lead, the third waits.
+func TestPacerBoundsLargeFrameBacklog(t *testing.T) {
+	pc := newPacer(Params{OTABaud: 1200, MaxFrameBytes: 1024 + 20})
+	now := time.Now()
+	const frameBytes = 1024 + 20
+	if d := pc.delayFor(frameBytes, now); d != 0 {
+		t.Fatalf("first large frame delayed by %v, want 0", d)
+	}
+	if d := pc.delayFor(frameBytes, now); d != 0 {
+		t.Fatalf("second large frame delayed by %v, want 0", d)
+	}
+	if d := pc.delayFor(frameBytes, now); d <= 0 {
+		t.Fatalf("third large frame accepted immediately; backlog is unbounded")
+	}
+}
+
 // The point of the change: a burst cannot be handed over faster than the
 // channel drains, so the backlog at the TNC stays bounded.
 func TestPacerBoundsOutstandingAirTime(t *testing.T) {
@@ -65,11 +95,11 @@ func TestPacerBoundsOutstandingAirTime(t *testing.T) {
 	// Hand over a long burst of full-size frames as fast as possible,
 	// honouring each returned delay by advancing the clock.
 	for i := 0; i < 20; i++ {
-		wait := pc.delayFor(maxPacedFrameBytes, now)
+		wait := pc.delayFor(pc.maxFrameBytes, now)
 		now = now.Add(wait)
 		// At the moment of the write, the outstanding air time may never
 		// exceed the lead budget by more than the frame we are about to add.
-		if outstanding := pc.avail.Sub(now); outstanding > lead+pc.airTime(maxPacedFrameBytes) {
+		if outstanding := pc.avail.Sub(now); outstanding > lead+pc.airTime(pc.maxFrameBytes) {
 			t.Fatalf("frame %d: %v of air time outstanding, budget is %v",
 				i, outstanding, lead)
 		}
@@ -84,12 +114,12 @@ func TestPacerBurstTakesAirTime(t *testing.T) {
 	now := start
 	const frames = 20
 	for i := 0; i < frames; i++ {
-		now = now.Add(pc.delayFor(maxPacedFrameBytes, now))
+		now = now.Add(pc.delayFor(pc.maxFrameBytes, now))
 	}
 	elapsed := now.Sub(start)
-	air := time.Duration(frames) * pc.airTime(maxPacedFrameBytes)
+	air := time.Duration(frames) * pc.airTime(pc.maxFrameBytes)
 	// Allow the one-frame lead budget plus the final frame still in flight.
-	if elapsed < air-2*pc.airTime(maxPacedFrameBytes)-pc.maxLead() {
+	if elapsed < air-2*pc.airTime(pc.maxFrameBytes)-pc.maxLead() {
 		t.Fatalf("burst of %d frames handed over in %v, but needs ~%v of air time",
 			frames, elapsed, air)
 	}

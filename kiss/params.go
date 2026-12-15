@@ -11,4 +11,9 @@ type Params struct {
 	// OTABaud is the on-air bit rate, used to pace TX by air time (see
 	// pacing.go). 0 disables pacing, which is the zero-value default.
 	OTABaud int
+
+	// MaxFrameBytes is the largest KISS/AX.25 frame handed to the transport,
+	// in bytes, used to size the TX pacing lead budget. <=0 keeps the legacy
+	// 256 + 20 default.
+	MaxFrameBytes int
 }

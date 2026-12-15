@@ -34,22 +34,28 @@ import "time"
 // pacer tracks when the transport is expected to have drained everything
 // handed to it so far. The zero value paces nothing.
 type pacer struct {
-	baud    int           // on-air bits per second; <=0 disables
-	txDelay time.Duration // per-transmission preamble (KISS TXDELAY)
+	baud          int           // on-air bits per second; <=0 disables
+	txDelay       time.Duration // per-transmission preamble (KISS TXDELAY)
+	maxFrameBytes int           // largest frame used to size the lead budget
 
 	// avail is when everything handed over so far should be off the air.
 	// Zero (or in the past) means the channel is idle as far as we know.
 	avail time.Time
 }
 
-// maxPacedFrameBytes is the largest frame used to size the lead budget: a
-// 256-byte AX.25 payload plus worst-case address and control overhead.
-const maxPacedFrameBytes = 256 + 20
+// defaultMaxPacedFrameBytes is the legacy lead-budget frame: a 256-byte AX.25
+// payload plus worst-case address and control overhead. Ports with a
+// configured paclen pass their own MaxFrameBytes instead.
+const defaultMaxPacedFrameBytes = 256 + 20
 
 // newPacer builds a pacer from a port's Params. TXDELAY is in units of 10ms,
 // per the KISS spec.
 func newPacer(p Params) pacer {
-	pc := pacer{baud: p.OTABaud}
+	maxFrameBytes := p.MaxFrameBytes
+	if maxFrameBytes <= 0 {
+		maxFrameBytes = defaultMaxPacedFrameBytes
+	}
+	pc := pacer{baud: p.OTABaud, maxFrameBytes: maxFrameBytes}
 	if p.TXDelay != nil && *p.TXDelay > 0 {
 		pc.txDelay = time.Duration(*p.TXDelay) * 10 * time.Millisecond
 	}
@@ -72,10 +78,10 @@ func (pc *pacer) airTime(nBytes int) time.Duration {
 }
 
 // maxLead is how far ahead of the channel we allow ourselves to be: one
-// full-size frame of air time. That is enough that the TNC never runs dry
-// while it finishes the frame it is sending, and no more.
+// configured maximum-size frame of air time. That is enough that the TNC
+// never runs dry while it finishes the frame it is sending, and no more.
 func (pc *pacer) maxLead() time.Duration {
-	return pc.airTime(maxPacedFrameBytes)
+	return pc.airTime(pc.maxFrameBytes)
 }
 
 // delayFor returns how long to wait before handing over a frame of nBytes,
