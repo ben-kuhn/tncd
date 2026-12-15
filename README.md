@@ -140,11 +140,10 @@ overhead. Set `tx_pacing = false` on the port to disable pacing for that port.
 > `tx_pacing = false` on the port to restore the old unpaced behaviour.
 >
 > This is open-loop pacing: tncd estimates air time and never inspects the
-> TNC's serial ring or receives flow control from it (the TNCs' firmware owns
-> the ring). With large frames or windows, `tx_pacing` must stay on: the TNCs
-> in the field buffer only a few frames (the UV-K3 v3 has a two-slot pool
-> behind a 1 KiB USB ring; the DM-32 counts queue drops), so an unpaced
-> full-window burst is dropped or corrupted at the TNC, not throttled.
+> TNC's serial ring or receives flow control from it (the TNC's firmware owns
+> its buffers). With large frames or windows, `tx_pacing` must stay on: many
+> TNCs buffer only a few frames, so an unpaced full-window burst is dropped or
+> corrupted at the TNC, not throttled.
 
 ## Supported TNC Connections
 
@@ -321,9 +320,9 @@ type = serial
 device = /dev/ttyUSB0
 serial_baudrate = 9600
 ota_baudrate = 1200     # over-the-air baud rate (T1/T2 timers and TX pacing)
-# paclen = 128          # per-port max I-frame info (default: 256); match the TNC
-#                       # capacity: UV-K3 v3 TNC 1024, DM-32 firmware 2.1.0 256
-#                       # (1 KiB planned). With IL2P on the TNC keep <= ~1000.
+# paclen = 128          # per-port max I-frame info (default: 256); match the TNC's
+#                       # frame capacity — not all radios/TNCs can hold large
+#                       # frames. With IL2P on the TNC keep <= ~1000.
 # max_window = 3        # per-port window override (default: [ax25] max_window)
 #                       # v2.2 links allow up to 127, v2.0 links max 7
 # tx_pacing = true      # pace TX by air time at ota_baudrate (default: true)
@@ -375,14 +374,14 @@ ota_baudrate = 1200     # over-the-air baud rate (T1/T2 timers and TX pacing)
 # allow_ptt = false
 ```
 
-**Matching the TNC:** `paclen` must not exceed the TNC's frame capacity —
-UV-K3 v3 TNC firmware supports 1024; DM-32 firmware as of 2.1.0 fits 256 (1 KiB
-planned). Oversize frames are dropped by the TNC. These are the radios' buffer
-limits, not AX.25's: v2.2 negotiates the I-field length via XID up to 8191
-bytes (2048-byte frames work against a TNC that can hold them), and 256 bytes
-is the default when no XID exchange takes place. With IL2P framing enabled on
-the TNC, the largest representable frame is ~1023 bytes of AX.25 — keep
-`paclen` at ~1000 or less, or turn FEC off.
+**Matching the TNC:** `paclen` must not exceed the TNC's frame capacity — not
+all radios/TNCs have the memory or buffers to hold large frames, and oversize
+frames are dropped by the TNC. These limits are the TNC's, not AX.25's: v2.2
+negotiates the I-field length via XID up to 8191 bytes (2048-byte frames work
+against a TNC that can hold them), and 256 bytes is the default when no XID
+exchange takes place. With IL2P framing enabled on the TNC, the largest
+representable frame is ~1023 bytes of AX.25 — keep `paclen` at ~1000 or less,
+or turn FEC off.
 
 ### Monitoring API (2.0 Go line)
 
