@@ -327,7 +327,6 @@ ota_baudrate = 1200     # over-the-air baud rate (T1/T2 timers and TX pacing)
 # max_window = 3        # per-port window override (default: [ax25] max_window)
 #                       # v2.2 links allow up to 127, v2.0 links max 7
 # tx_pacing = true      # pace TX by air time at ota_baudrate (default: true)
-# [ax25] max_window = 3 # global default window (1..127); v2.0 ports max 7
 # name = My TNC         # human-readable name shown to AGWPE clients
 # parity = N            # N=none, O=odd, E=even, M=mark, S=space (default: N)
 # stopbits = 1          # 1, 1.5, or 2 (default: 1)
@@ -344,6 +343,10 @@ ota_baudrate = 1200     # over-the-air baud rate (T1/T2 timers and TX pacing)
 # slot_time = 20
 # tx_tail = 30
 # full_duplex = 0
+
+# Global AX.25 defaults ([ax25] section, optional)
+# [ax25]
+# max_window = 3        # default window, 1..127; v2.0 ports max 7
 
 # --- 2.0 (Go line) only: optional extra frontends, disabled by default ---
 

@@ -679,10 +679,6 @@ func (b *Bridge) resetPortCounters(port int) {
 	}
 }
 
-// Start opens all KISS ports asynchronously (one goroutine per port so a dead
-// TNC doesn't stall startup). Online/offline transitions post back to the
-// engine loop via eng.Do. Mirrors tncd.py:1123-1142 async port connection.
-//
 // l2ParamsFor builds the L2 parameters for port i from the resolved config
 // (per-port MaxWindow/Paclen/AX25Version/SREJ, with the shared [ax25] timing
 // knobs). Keeping it a function makes per-port resolution directly testable.
@@ -707,6 +703,10 @@ func l2ParamsFor(cfg *config.Config, i int) l2pkg.PortParams {
 	return params
 }
 
+// Start opens all KISS ports asynchronously (one goroutine per port so a dead
+// TNC doesn't stall startup). Online/offline transitions post back to the
+// engine loop via eng.Do. Mirrors tncd.py:1123-1142 async port connection.
+//
 // Start also wires L2 hooks and schedules the idle sweep.
 func (b *Bridge) Start() error {
 	// Build L2 params from config.

@@ -270,7 +270,7 @@ func TestPortPacingLargeFrameBurst(t *testing.T) {
 	}
 
 	pc := newPacer(Params{OTABaud: baud, MaxFrameBytes: 1024 + 20})
-	want := time.Duration(burst-2) * pc.airTime(1024 + 20)
+	want := time.Duration(burst-2) * pc.airTime(1024+20)
 	pacedElapsed := paced(baud)
 	if pacedElapsed < want/2 {
 		t.Fatalf("paced large-frame burst took %v, want >= ~%v (frames not held back)",
