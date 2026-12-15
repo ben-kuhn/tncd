@@ -44,8 +44,9 @@ type pacer struct {
 }
 
 // defaultMaxPacedFrameBytes is the legacy lead-budget frame: a 256-byte AX.25
-// payload plus worst-case address and control overhead. Ports with a
-// configured paclen pass their own MaxFrameBytes instead.
+// payload plus worst-case address and control overhead (mirrors
+// ax25/l2.Ax25Overhead, which kiss does not import). Ports with a configured
+// paclen pass their own MaxFrameBytes instead.
 const defaultMaxPacedFrameBytes = 256 + 20
 
 // newPacer builds a pacer from a port's Params. TXDELAY is in units of 10ms,

@@ -11,10 +11,12 @@ import (
 
 const maxConnections = 64
 
-// ax25Overhead is the overhead per frame for T1 calculation.
+// Ax25Overhead is the worst-case address and control overhead per frame, used
+// for T1/T2 timer derivation and shared with the bridge to size the KISS TX
+// pacing budget.
 // tncd.py:1073: max_frame_bytes = 256 + AX25_OVERHEAD
 // AX25_OVERHEAD = 20 (from tncd.py constants)
-const ax25Overhead = 20
+const Ax25Overhead = 20
 
 // PortParams holds the T1/T2/T3 timing and window parameters for one port.
 // Derived from ota_baudrate via DeriveParams (tncd.py:1068-1087).
@@ -78,7 +80,7 @@ func DeriveParams(otaBaud, maxWindow, n2Retry, t3Seconds int, paclen ...int) Por
 	if len(paclen) > 0 && paclen[0] > 0 {
 		maxInfo = paclen[0]
 	}
-	maxFrameBytes := maxInfo + ax25Overhead
+	maxFrameBytes := maxInfo + Ax25Overhead
 	frameTime := float64(maxFrameBytes*8) / float64(otaBaud) // seconds
 	turnaround := 1.0
 	t1Sec := 3.0

@@ -880,3 +880,24 @@ func TestLogReconnectErrorCollapsesRepeats(t *testing.T) {
 		t.Error("port 1's first failure was suppressed by port 0's history")
 	}
 }
+
+// TestKissParamsResolvesPaclen proves the per-port PACLEN sizes the KISS TX
+// pacing budget (paclen + AX.25 overhead) and that TXPacing stays the
+// pacer's on/off switch.
+func TestKissParamsResolvesPaclen(t *testing.T) {
+	got := kissParams(config.Port{TXPacing: true, OTABaudrate: 1200, Paclen: 1024})
+	if want := 1024 + l2pkg.Ax25Overhead; got.MaxFrameBytes != want {
+		t.Fatalf("MaxFrameBytes = %d, want %d", got.MaxFrameBytes, want)
+	}
+	if got.OTABaud != 1200 {
+		t.Fatalf("OTABaud = %d, want 1200", got.OTABaud)
+	}
+	def := kissParams(config.Port{TXPacing: true, OTABaudrate: 1200, Paclen: 0})
+	if want := 256 + l2pkg.Ax25Overhead; def.MaxFrameBytes != want {
+		t.Fatalf("default MaxFrameBytes = %d, want %d", def.MaxFrameBytes, want)
+	}
+	off := kissParams(config.Port{TXPacing: false, OTABaudrate: 1200, Paclen: 1024})
+	if off.OTABaud != 0 {
+		t.Fatalf("OTABaud = %d with pacing off, want 0", off.OTABaud)
+	}
+}
