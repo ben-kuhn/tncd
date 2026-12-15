@@ -265,7 +265,7 @@ func (c *client) handleFrame(hdr agwpepkg.Header, data []byte) {
 			data = []byte{}
 		}
 		if dropped := c.b.L2().SendData(conn, framePID, data); dropped > 0 {
-			log.Printf("agwpe: 'D' %s->%s: outbound queue full, dropped %d of the payload's 256-byte chunks",
+			log.Printf("agwpe: 'D' %s->%s: outbound queue full, dropped %d paclen-sized chunks",
 				from, to, dropped)
 		}
 

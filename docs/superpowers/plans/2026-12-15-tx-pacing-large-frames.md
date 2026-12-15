@@ -763,6 +763,7 @@ git commit -m "docs: PACLEN-aware TX pacing, per-port windows, and honest chunk-
 **General:**
 - All Go tests pass, including existing pacing, port, bridge, reconnect, L2 regression, and config tests.
 - Documentation accurately describes the open-loop nature of pacing, the per-port window surface, the estimator's floor rule, and the verified TNC-side capacities (UV-K3 v3: paclen ≤ 1024, two-slot streaming pool, 1 KiB ring; DM-32 today: paclen ≤ 256 until its queued-TNC firmware lands) so operators can match `paclen` and `max_window` to their radio.
+- **Release gate:** do NOT cut a release or tag until large-frame and large-window operation has been tested OTA on real hardware (per the repo release checklist step 3). Unit tests and the firmware cross-check are not a substitute for on-air validation.
 
 ### Out of Scope / Follow-ups
 

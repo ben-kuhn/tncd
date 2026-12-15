@@ -690,7 +690,7 @@ const maxOutboundQueue = 512
 // maxIFrameInfo is the default max info field size for an I-frame (N1).
 const maxIFrameInfo = 256
 
-// SendData fragments payload into ≤128-byte chunks, queues (chunk, pid), then
+// SendData fragments payload into ≤paclen-byte chunks, queues (chunk, pid), then
 // calls drainOutbound. Chunks that do not fit in the 512-entry queue are
 // dropped; the count is returned so the caller can report the loss.
 // Mirrors tncd.py:366-389 ('D' handler).
@@ -735,7 +735,7 @@ func (t *Table) Outstanding(c *Conn) int {
 }
 
 // drainOutbound sends queued I-frames while the outbound window has space.
-// Coalesces adjacent same-PID chunks up to 256 bytes.
+// Coalesces adjacent same-PID chunks up to the port's effective max info size.
 // Mirrors tncd.py:1339-1385.
 func (t *Table) drainOutbound(c *Conn) {
 	if c.txHold || c.remoteBusy {
@@ -774,7 +774,10 @@ func (t *Table) drainOutbound(c *Conn) {
 		// fragments at the port paclen, so chunks queued before XID lowered
 		// the peer's limit would otherwise drain oversize. The window check
 		// stays inside the loop, so a split pauses at the window bound.
-		for len(chunk) > 0 && int(c.unacked) < window {
+		// first keeps an empty payload as one zero-length I-frame.
+		first := true
+		for (first || len(chunk) > 0) && int(c.unacked) < window {
+			first = false
 			n := len(chunk)
 			if n > maxInfo {
 				n = maxInfo

@@ -110,7 +110,14 @@ The bridge fully implements AX.25 v2.0 connected mode for KISS TNCs:
 - **REJ gap detection** — out-of-sequence I-frames trigger REJ to request
   retransmission from V(R), improving recovery on lossy links
 - **Dynamic T1/T2 timers** — retransmit and delayed-ACK timeouts calculated from
-  the configured over-the-air baud rate and window size
+  the configured over-the-air baud rate, window size, and per-port `paclen`
+- **Configurable frame and window sizes** — per-port `paclen` (default 256)
+  sizes I-frame info fields, and `[ax25] max_window` (global, 1..127) or the
+  per-port `[client.N] max_window` sets the window. Windows above 7 require a
+  v2.2 (mod-128) link; v2.0 ports are held to the spec limit of 7 and rejected
+  above it at `tncd check`. On v2.2 links the XID exchange advertises our
+  receive limits and caps our transmissions to the peer's advertised receive
+  window and I-field length
 - **DISC/DM handling** — clean disconnect in both directions; F-bit echoed per spec
 
 ### TX Pacing
@@ -118,8 +125,10 @@ The bridge fully implements AX.25 v2.0 connected mode for KISS TNCs:
 A KISS TNC takes frames as fast as the link will accept them and queues them
 internally, so a full window of I-frames reaches the TNC in milliseconds and
 then takes seconds to actually transmit. tncd paces its writes by estimated air
-time at `ota_baudrate`, keeping at most one full-size frame of air time
-outstanding at the TNC rather than handing over the whole window at once.
+time at `ota_baudrate`, keeping at most one maximum-size frame of air time
+outstanding at the TNC rather than handing over the whole window at once. The
+maximum-size frame is the port's configured `paclen` (default 256) plus AX.25
+overhead. Set `tx_pacing = false` on the port to disable pacing for that port.
 
 > [!NOTE]
 > This bounds a class of failure where the host cannot see what went wrong: a
@@ -129,6 +138,13 @@ outstanding at the TNC rather than handing over the whole window at once.
 > never "transmitted". Pacing does not slow a healthy link — the TNC always has
 > work queued — but it needs `ota_baudrate` to match the real channel rate. Set
 > `tx_pacing = false` on the port to restore the old unpaced behaviour.
+>
+> This is open-loop pacing: tncd estimates air time and never inspects the
+> TNC's serial ring or receives flow control from it (the TNCs' firmware owns
+> the ring). With large frames or windows, `tx_pacing` must stay on: the TNCs
+> in the field buffer only a few frames (the UV-K3 v3 has a two-slot pool
+> behind a 1 KiB USB ring; the DM-32 counts queue drops), so an unpaced
+> full-window burst is dropped or corrupted at the TNC, not throttled.
 
 ## Supported TNC Connections
 
@@ -305,7 +321,13 @@ type = serial
 device = /dev/ttyUSB0
 serial_baudrate = 9600
 ota_baudrate = 1200     # over-the-air baud rate (T1/T2 timers and TX pacing)
+# paclen = 128          # per-port max I-frame info (default: 256); match the TNC
+#                       # capacity: UV-K3 v3 TNC 1024, DM-32 firmware 2.1.0 256
+#                       # (1 KiB planned). With IL2P on the TNC keep <= ~1000.
+# max_window = 3        # per-port window override (default: [ax25] max_window)
+#                       # v2.2 links allow up to 127, v2.0 links max 7
 # tx_pacing = true      # pace TX by air time at ota_baudrate (default: true)
+# [ax25] max_window = 3 # global default window (1..127); v2.0 ports max 7
 # name = My TNC         # human-readable name shown to AGWPE clients
 # parity = N            # N=none, O=odd, E=even, M=mark, S=space (default: N)
 # stopbits = 1          # 1, 1.5, or 2 (default: 1)
@@ -349,6 +371,12 @@ ota_baudrate = 1200     # over-the-air baud rate (T1/T2 timers and TX pacing)
 # listen_port = 4532
 # allow_ptt = false
 ```
+
+**Matching the TNC:** `paclen` must not exceed the TNC's frame capacity —
+UV-K3 v3 TNC firmware supports 1024; DM-32 firmware as of 2.1.0 fits 256 (1 KiB
+planned). Oversize frames are dropped by the TNC. With IL2P framing enabled on
+the TNC, the largest representable frame is ~1023 bytes of AX.25 — keep
+`paclen` at ~1000 or less, or turn FEC off.
 
 ### Monitoring API (2.0 Go line)
 
