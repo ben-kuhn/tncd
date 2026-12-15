@@ -87,6 +87,12 @@ type Conn struct {
 	rxBuf       map[uint8]rxEntry // out-of-order I-frames keyed by N(S)
 	srejSent    map[uint8]bool    // N(S) already requested via SREJ (dedup)
 
+	// Peer-advertised receive limits from XID (0 = unset, use port params).
+	// Our TX window and I-frame info size are bounded by what the peer says it
+	// can RECEIVE, not by our own port defaults.
+	txWindow  int
+	txMaxInfo int
+
 	// Karn RTT estimation: smoothed RTT and variance, updated in ackFrames.
 	// Retransmitted I-frames are excluded (Karn's algorithm) so an ambiguous
 	// sample cannot poison the estimate.
@@ -144,6 +150,8 @@ func (c *Conn) resetSeqs() {
 	c.rejSent = false
 	c.xidPending = false
 	c.srejEnabled = false
+	c.txWindow = 0
+	c.txMaxInfo = 0
 	c.rxBuf = make(map[uint8]rxEntry)
 	c.srejSent = make(map[uint8]bool)
 }

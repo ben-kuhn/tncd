@@ -697,7 +697,7 @@ func (t *Table) SendData(c *Conn, pid uint8, data []byte) (dropped int) {
 	if len(data) == 0 {
 		data = []byte{}
 	}
-	maxInfo := t.portParams(c.Port).Paclen
+	maxInfo := t.txMaxInfoFor(c)
 	if maxInfo <= 0 {
 		maxInfo = maxIFrameInfo
 	}
@@ -740,13 +740,13 @@ func (t *Table) drainOutbound(c *Conn) {
 	if c.remoteBusy {
 		return
 	}
-	pp := t.portParams(c.Port)
-	maxInfo := pp.Paclen
+	window := t.txWindowFor(c)
+	maxInfo := t.txMaxInfoFor(c)
 	if maxInfo <= 0 {
 		maxInfo = maxIFrameInfo
 	}
 	sentAny := false
-	for len(c.outQueue) > 0 && int(c.unacked) < pp.MaxWindow {
+	for len(c.outQueue) > 0 && int(c.unacked) < window {
 		// Pop first entry.
 		entry := c.outQueue[0]
 		c.outQueue = c.outQueue[1:]
@@ -1581,6 +1581,27 @@ func (t *Table) negotiateSREJ(c *Conn, peerSREJ ax25.SREJMode) ax25.SREJMode {
 	return ax25.SREJNone
 }
 
+// txWindowFor returns the effective TX window: the peer's XID-advertised
+// receive window when set (never above the port's own window), else the port's.
+func (t *Table) txWindowFor(c *Conn) int {
+	pp := t.portParams(c.Port)
+	if c.txWindow > 0 && c.txWindow < pp.MaxWindow {
+		return c.txWindow
+	}
+	return pp.MaxWindow
+}
+
+// txMaxInfoFor returns the effective max I-frame info size for TX: the peer's
+// XID-advertised receive I-field length when set (never above the port's
+// paclen), else the port's paclen (resolved default 256 as today).
+func (t *Table) txMaxInfoFor(c *Conn) int {
+	pp := t.portParams(c.Port)
+	if c.txMaxInfo > 0 && c.txMaxInfo < pp.Paclen {
+		return c.txMaxInfo
+	}
+	return pp.Paclen
+}
+
 // dispatchXID handles both XID commands (answerer role) and XID responses
 // (initiator role, after sendXIDCommand).
 //
@@ -1600,6 +1621,13 @@ func (t *Table) dispatchXID(port int, f *ax25.Frame, src, dst string) {
 	their, err := ax25.ParseXID(f.Info)
 	if err != nil {
 		return
+	}
+	// The peer's advertised receive limits bound our TX, in both roles.
+	if their.WindowRx > 0 {
+		c.txWindow = their.WindowRx
+	}
+	if their.IFieldLenRxBytes > 0 {
+		c.txMaxInfo = their.IFieldLenRxBytes
 	}
 
 	if !f.Command {

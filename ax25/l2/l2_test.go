@@ -971,3 +971,80 @@ func TestT1BackoffNeverShrinksBelowRunningValue(t *testing.T) {
 			c.t1Value, params.T1)
 	}
 }
+
+// TestXIDPeerWindowCapsOurTX: the peer's advertised WindowRx bounds our
+// outstanding frames, so a window-127 port does not overrun a window-2 peer.
+// Both XID directions must work: a command received as answerer, and a
+// response received after our own XID command.
+func TestXIDPeerWindowCapsOurTX(t *testing.T) {
+	// Answerer role: incoming SABME, peer sends an XID command with WindowRx=2.
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	setSREJ(tbl, 0, true)
+	tbl.params[0].MaxWindow = 127
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	cmd := ax25.XIDParams{Modulo: 128, SREJ: ax25.SREJSingle, IFieldLenRxBytes: 256, WindowRx: 2}
+	xf := mkFrame(ax25.XID, "N0CALL-2", "KU0HN-10", pf)
+	xf.Info = cmd.Encode(true)
+	tbl.OnFrame(0, xf)
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	if c == nil || !c.srejEnabled {
+		t.Fatalf("setup: no SREJ conn")
+	}
+	rec.sent = nil
+	for i := 0; i < 5; i++ {
+		tbl.SendData(c, 0xF0, append([]byte{byte('A' + i)}, make([]byte, 255)...))
+	}
+	if got := len(iframes(rec)); got != 2 {
+		t.Fatalf("answerer: sent %d I-frames, want 2 (peer WindowRx=2)", got)
+	}
+
+	// Initiator role: outgoing SABME, peer sends an XID response with WindowRx=2.
+	tbl2, rec2, _ := newHarness(1200)
+	setV22(tbl2, 0)
+	setSREJ(tbl2, 0, true)
+	tbl2.params[0].MaxWindow = 127
+	c2, _ := tbl2.Connect(0, "KU0HN-10", "N0CALL-2", nil)
+	tbl2.OnFrame(0, mkFrame(ax25.UA, "N0CALL-2", "KU0HN-10", pf, resp))
+	rsp := ax25.XIDParams{Modulo: 128, SREJ: ax25.SREJSingle, IFieldLenRxBytes: 256, WindowRx: 2}
+	xf2 := mkFrame(ax25.XID, "N0CALL-2", "KU0HN-10", pf, resp)
+	xf2.Info = rsp.Encode(false)
+	tbl2.OnFrame(0, xf2)
+	rec2.sent = nil
+	for i := 0; i < 5; i++ {
+		tbl2.SendData(c2, 0xF0, append([]byte{byte('A' + i)}, make([]byte, 255)...))
+	}
+	if got := len(iframes(rec2)); got != 2 {
+		t.Fatalf("initiator: sent %d I-frames, want 2 (peer WindowRx=2)", got)
+	}
+}
+
+// TestXIDPeerPaclenCapsOurTXInfo: the peer's advertised IFieldLenRxBytes
+// bounds our fragment size — a 250-byte payload with a 100-byte peer limit
+// fragments 100+100+50, not one paclen-sized chunk.
+func TestXIDPeerPaclenCapsOurTXInfo(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	setSREJ(tbl, 0, true)
+	tbl.params[0].MaxWindow = 7
+	tbl.params[0].Paclen = 256
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	cmd := ax25.XIDParams{Modulo: 128, SREJ: ax25.SREJSingle, IFieldLenRxBytes: 100, WindowRx: 7}
+	xf := mkFrame(ax25.XID, "N0CALL-2", "KU0HN-10", pf)
+	xf.Info = cmd.Encode(true)
+	tbl.OnFrame(0, xf)
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	if c == nil {
+		t.Fatal("setup: no conn")
+	}
+	rec.sent = nil
+	tbl.SendData(c, 0xF0, make([]byte, 250))
+	got := iframes(rec)
+	if len(got) != 3 || len(got[0].Info) != 100 || len(got[1].Info) != 100 || len(got[2].Info) != 50 {
+		lens := make([]int, len(got))
+		for i, f := range got {
+			lens[i] = len(f.Info)
+		}
+		t.Fatalf("I-frame info lens = %v, want [100 100 50]", lens)
+	}
+}
