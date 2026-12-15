@@ -1164,3 +1164,18 @@ func TestXIDGateClearedOnXIDRejection(t *testing.T) {
 		t.Fatalf("after XID rejection sent %d I-frames, want 1 at defaults", got)
 	}
 }
+
+// TestSendDataEmptyStillSendsIFrame: a zero-length payload is a valid empty
+// I-frame; draining it (including through the split loop) must not drop it.
+func TestSendDataEmptyStillSendsIFrame(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	c := connect(t, tbl, rec)
+	tbl.SendData(c, 0xF0, nil)
+	got := iframes(rec)
+	if len(got) != 1 {
+		t.Fatalf("sent %d I-frames for empty payload, want 1", len(got))
+	}
+	if len(got[0].Info) != 0 {
+		t.Fatalf("empty payload Info len = %d, want 0", len(got[0].Info))
+	}
+}
