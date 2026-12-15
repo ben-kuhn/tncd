@@ -499,12 +499,22 @@ func (t *Table) t1Expired(c *Conn) {
 		t.retransmitFrom(c, c.lastAcked)
 	}
 
-	// Karn: exponential backoff on timeout (tncd.py:1575-1578).
+	// Karn: exponential backoff on timeout (tncd.py:1575-1578). The cap is
+	// max(60s, T1Floor) and backoff is monotone: a timer already at or beyond
+	// the cap freezes rather than being clamped back down below the link's
+	// floor.
 	if c.t1Value > 0 {
-		c.t1Value *= 2
 		const t1Ceil = 60 * time.Second
-		if c.t1Value > t1Ceil {
-			c.t1Value = t1Ceil
+		cap := t1Ceil
+		if pp.T1Floor > cap {
+			cap = pp.T1Floor
+		}
+		prev := c.t1Value
+		c.t1Value *= 2
+		if prev >= cap {
+			c.t1Value = prev
+		} else if c.t1Value > cap {
+			c.t1Value = cap
 		}
 	}
 	t.startT1(c)
@@ -864,7 +874,11 @@ func (t *Table) updateSRTT(c *Conn, rtt time.Duration) {
 	if t1 < t1Floor {
 		t1 = t1Floor
 	}
-	if t1 > t1Ceil {
+	// The ceiling only applies below the floor: when the link physically
+	// needs more than t1Ceil per window (large paclen or window on a slow
+	// link), clamping to t1Ceil would put T1 back under the floor the
+	// estimator exists to enforce.
+	if t1Floor < t1Ceil && t1 > t1Ceil {
 		t1 = t1Ceil
 	}
 	c.t1Value = t1

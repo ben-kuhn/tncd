@@ -938,3 +938,36 @@ func TestSRTTNeverSinksBelowTheLinkFloor(t *testing.T) {
 			c.t1Value, params.T1Floor)
 	}
 }
+
+// TestSRTTCeilingNeverCutsBelowFloor: with paclen 1024 at 300 baud the link
+// floor (~195s) exceeds the flat 60s ceiling. The ceiling may only cap
+// estimates ABOVE the floor; clamping the floored value back to 60s recreates
+// the retransmit-into-in-flight bug TestT1FloorRespectsLinkSpeed fixed.
+func TestSRTTCeilingNeverCutsBelowFloor(t *testing.T) {
+	params := DeriveParams(300, 7, 10, 180, 1024)
+	if params.T1Floor <= 60*time.Second {
+		t.Fatalf("precondition: T1Floor = %v, want > 60s (else this test proves nothing)", params.T1Floor)
+	}
+	tbl := NewTable(newFakeClock(), Hooks{}, []PortParams{params})
+	c := newConn(0, "KU0HN", "N0CALL")
+	tbl.updateSRTT(c, 5*time.Second) // a short handshake-ish sample
+	if c.t1Value < params.T1Floor {
+		t.Fatalf("t1Value = %v, want >= floor %v (ceiling must not cut below the floor)",
+			c.t1Value, params.T1Floor)
+	}
+}
+
+// TestT1BackoffNeverShrinksBelowRunningValue: doubling a T1 above the flat
+// ceiling must not clamp it back DOWN — backoff grows the timer or freezes it.
+func TestT1BackoffNeverShrinksBelowRunningValue(t *testing.T) {
+	params := DeriveParams(300, 7, 10, 180, 1024) // floor ~195s, T1 ~393s
+	tbl := NewTable(newFakeClock(), Hooks{SendAX25: func(int, *ax25.Frame) {}}, []PortParams{params})
+	c := newConn(0, "KU0HN", "N0CALL")
+	c.State = Connected
+	c.t1Value = params.T1
+	tbl.t1Expired(c) // poll #1: also doubles T1 under the old code
+	if c.t1Value < params.T1 {
+		t.Fatalf("after T1 expiry, t1Value = %v, want >= running value %v",
+			c.t1Value, params.T1)
+	}
+}
