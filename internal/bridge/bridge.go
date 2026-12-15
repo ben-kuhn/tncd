@@ -683,21 +683,36 @@ func (b *Bridge) resetPortCounters(port int) {
 // TNC doesn't stall startup). Online/offline transitions post back to the
 // engine loop via eng.Do. Mirrors tncd.py:1123-1142 async port connection.
 //
+// l2ParamsFor builds the L2 parameters for port i from the resolved config
+// (per-port MaxWindow/Paclen/AX25Version/SREJ, with the shared [ax25] timing
+// knobs). Keeping it a function makes per-port resolution directly testable.
+func l2ParamsFor(cfg *config.Config, i int) l2pkg.PortParams {
+	p := cfg.Ports[i]
+	window := p.MaxWindow
+	if window <= 0 {
+		// Programmatically constructed configs (tests) may not have resolved
+		// the per-port window; fall back to the [ax25] default as before.
+		window = cfg.AX25.MaxWindow
+	}
+	params := l2pkg.DeriveParams(
+		p.OTABaudrate,
+		window,
+		cfg.AX25.N2Retry,
+		cfg.AX25.T3Timeout,
+		p.Paclen,
+	)
+	params.T1Setup = time.Duration(cfg.AX25.Frack) * time.Second
+	params.AX25Version = p.AX25Version
+	params.SREJ = p.SREJ
+	return params
+}
+
 // Start also wires L2 hooks and schedules the idle sweep.
 func (b *Bridge) Start() error {
 	// Build L2 params from config.
 	params := make([]l2pkg.PortParams, len(b.cfg.Ports))
-	for i, p := range b.cfg.Ports {
-		params[i] = l2pkg.DeriveParams(
-			p.OTABaudrate,
-			b.cfg.AX25.MaxWindow,
-			b.cfg.AX25.N2Retry,
-			b.cfg.AX25.T3Timeout,
-			p.Paclen,
-		)
-		params[i].T1Setup = time.Duration(b.cfg.AX25.Frack) * time.Second
-		params[i].AX25Version = b.cfg.Ports[i].AX25Version
-		params[i].SREJ = b.cfg.Ports[i].SREJ
+	for i := range b.cfg.Ports {
+		params[i] = l2ParamsFor(b.cfg, i)
 	}
 
 	hooks := l2pkg.Hooks{

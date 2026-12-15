@@ -901,3 +901,33 @@ func TestKissParamsResolvesPaclen(t *testing.T) {
 		t.Fatalf("OTABaud = %d with pacing off, want 0", off.OTABaud)
 	}
 }
+
+// TestL2ParamsUsePerPortWindow: the bridge passes each port's resolved
+// MaxWindow (and its paclen/version/SREJ) to DeriveParams, not the shared
+// [ax25] default.
+func TestL2ParamsUsePerPortWindow(t *testing.T) {
+	cfg := &config.Config{
+		AX25: config.AX25{MaxWindow: 127, N2Retry: 10, T3Timeout: 180, Frack: 3},
+	}
+	cfg.Ports = append(cfg.Ports, config.Port{
+		Type: "tcp", Host: "h", TCPPort: 1, OTABaudrate: 9600, Paclen: 1024,
+		AX25Version: 22, SREJ: true, MaxWindow: 127,
+	}, config.Port{
+		Type: "tcp", Host: "h", TCPPort: 2, OTABaudrate: 1200, Paclen: 0,
+		AX25Version: 20, SREJ: false, MaxWindow: 7,
+	})
+	p0 := l2ParamsFor(cfg, 0)
+	if p0.MaxWindow != 127 {
+		t.Fatalf("port 0 MaxWindow = %d, want 127", p0.MaxWindow)
+	}
+	if p0.Paclen != 1024 || p0.AX25Version != 22 || !p0.SREJ {
+		t.Fatalf("port 0 params = %+v", p0)
+	}
+	p1 := l2ParamsFor(cfg, 1)
+	if p1.MaxWindow != 7 {
+		t.Fatalf("port 1 MaxWindow = %d, want 7", p1.MaxWindow)
+	}
+	if p1.Paclen != 256 { // resolved default
+		t.Fatalf("port 1 Paclen = %d, want 256", p1.Paclen)
+	}
+}

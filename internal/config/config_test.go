@@ -532,3 +532,56 @@ func TestRigCtlAllowedSubnetsInvalid(t *testing.T) {
 		t.Errorf("error = %q, want it to name [rigctl.0]", err.Error())
 	}
 }
+
+func TestPerPortMaxWindow(t *testing.T) {
+	// Global max_window widens to 127 for v2.2 ports; a per-port override wins.
+	p := write(t, `
+[ax25]
+max_window = 127
+[client.0]
+type = tcp
+host = h
+port = 8001
+[client.1]
+type = tcp
+host = h
+port = 8002
+max_window = 7
+`)
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Ports[0].MaxWindow != 127 {
+		t.Errorf("port 0 MaxWindow = %d, want 127 (inherited)", cfg.Ports[0].MaxWindow)
+	}
+	if cfg.Ports[1].MaxWindow != 7 {
+		t.Errorf("port 1 MaxWindow = %d, want 7 (override)", cfg.Ports[1].MaxWindow)
+	}
+
+	// A v2.0 (mod-8) port may not use a window above 7.
+	p2 := write(t, `
+[ax25]
+max_window = 127
+[client.0]
+type = tcp
+host = h
+port = 8001
+ax25_version = 2.0
+`)
+	if _, err := Load(p2); err == nil || !strings.Contains(err.Error(), "max_window") {
+		t.Errorf("v2.0 port with window 127: err = %v, want error naming max_window", err)
+	}
+
+	// Out of range (above 127) is rejected.
+	p3 := write(t, `
+[client.0]
+type = tcp
+host = h
+port = 8001
+max_window = 200
+`)
+	if _, err := Load(p3); err == nil {
+		t.Errorf("max_window = 200 accepted, want out-of-range error")
+	}
+}

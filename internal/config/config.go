@@ -27,7 +27,10 @@ type Server struct {
 
 // AX25 holds the [ax25] section settings.
 type AX25 struct {
-	MaxWindow int // default 3, clamped 1..7
+	// MaxWindow is the default window size, clamped 1..127. A mod-8
+	// (ax25_version 2.0) port may not exceed 7; that limit is enforced per
+	// port at load (see Port.MaxWindow).
+	MaxWindow int
 	N2Retry   int // default 10
 	T3Timeout int // seconds, default 180, <=0 disables
 	// Frack is the connection-setup retransmit interval in seconds: how long to
@@ -90,6 +93,7 @@ type Port struct {
 	// common
 	OTABaudrate    int     // default 1200
 	Paclen         int     // per-port N1 (max I-frame info); 0 = 256
+	MaxWindow      int     // resolved effective window: [client.N] max_window override else [ax25] max_window; validated against AX25Version (<=7 for 2.0, <=127 for 2.2)
 	InitString     string  // raw, with \r \n escapes unresolved
 	InitDelay      float64 // default 1.0
 	SendKISSExit   bool    // default true
@@ -193,7 +197,7 @@ var knownClientKeys = []string{
 	"device", "serial_baudrate", "baudrate", "parity", "stopbits", "rtscts",
 	"host", "port",
 	"bdaddr", "channel", "reconnect", "reconnect_delay", "reconnect_max_delay",
-	"ota_baudrate", "paclen", "init_string", "init_delay", "send_kiss_exit",
+	"ota_baudrate", "paclen", "max_window", "init_string", "init_delay", "send_kiss_exit",
 	"host_exit_string", "exit_delay",
 	"ax25_version", "srej", "rx_wedge_timeout", "tx_pacing",
 }
@@ -486,8 +490,8 @@ func Load(path string) (*Config, error) {
 	if maxWindow < 1 {
 		maxWindow = 1
 	}
-	if maxWindow > 7 {
-		maxWindow = 7
+	if maxWindow > 127 {
+		maxWindow = 127
 	}
 	cfg.AX25 = AX25{
 		MaxWindow: maxWindow,
@@ -659,6 +663,19 @@ func Load(path string) (*Config, error) {
 			rxWedgeDefault = 20
 		}
 
+		// Resolve and validate the per-port window: a [client.N] override
+		// wins over the [ax25] default; mod-8 links are spec-limited to 7.
+		portMaxWindow := getInt(s, "max_window", 0)
+		if portMaxWindow == 0 {
+			portMaxWindow = maxWindow
+		}
+		if portMaxWindow < 1 || portMaxWindow > 127 {
+			return nil, fmt.Errorf("[%s] max_window = %d is out of range (1-127)", pe.name, portMaxWindow)
+		}
+		if ax25Version == 20 && portMaxWindow > 7 {
+			return nil, fmt.Errorf("[%s] max_window = %d is invalid for ax25_version 2.0 (max 7)", pe.name, portMaxWindow)
+		}
+
 		port := Port{
 			Name:              getString(s, "name", fmt.Sprintf("Port %d", i)),
 			Type:              portType,
@@ -676,6 +693,7 @@ func Load(path string) (*Config, error) {
 			ReconnectMaxDelay: getFloat(s, "reconnect_max_delay", 60),
 			OTABaudrate:       getInt(s, "ota_baudrate", 1200),
 			Paclen:            getInt(s, "paclen", 0),
+			MaxWindow:         portMaxWindow,
 			InitString:        getString(s, "init_string", ""),
 			InitDelay:         getFloat(s, "init_delay", 1.0),
 			SendKISSExit:      getBool(s, "send_kiss_exit", true),
