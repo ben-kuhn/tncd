@@ -208,3 +208,79 @@ func TestPortPacingAbortsOnClose(t *testing.T) {
 		t.Fatal("Close blocked on a pacing delay")
 	}
 }
+
+// The default path is unchanged: a port with no MaxFrameBytes keeps the
+// legacy 276-byte lead budget, while an explicitly configured size uses it.
+func TestPacerDefaultBudgetUnchanged(t *testing.T) {
+	def := newPacer(Params{OTABaud: 1200})
+	if got, want := def.maxLead(), def.airTime(256+20); got != want {
+		t.Fatalf("default maxLead = %v, want %v", got, want)
+	}
+	big := newPacer(Params{OTABaud: 1200, MaxFrameBytes: 1024 + 20})
+	if got, want := big.maxLead(), big.airTime(1024+20); got != want {
+		t.Fatalf("configured maxLead = %v, want %v", got, want)
+	}
+}
+
+// End-to-end through writerLoop with 1 KiB frames: the configured budget lets
+// the first two frames go immediately (one in flight, one staged) and holds
+// the rest back for their air time, while an unpaced port dumps the burst.
+func TestPortPacingLargeFrameBurst(t *testing.T) {
+	const burst = 4
+	const baud = 38400
+	const payloadLen = 1024
+	paced := func(ota int) time.Duration {
+		a, b := net.Pipe()
+		p := NewPort(0, &pipeTransport{c: a},
+			Params{OTABaud: ota, MaxFrameBytes: 1024 + 20},
+			func(RXFrame) {}, func(int) {})
+		if err := p.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+
+		payload := make([]byte, payloadLen)
+		start := time.Now()
+		for i := 0; i < burst; i++ {
+			p.Send(payload)
+		}
+		buf := make([]byte, 4096)
+		var delims int
+		b.SetReadDeadline(time.Now().Add(10 * time.Second))
+		for delims < 2*burst {
+			n, err := b.Read(buf)
+			for _, c := range buf[:n] {
+				if c == FEND {
+					delims++
+				}
+			}
+			if err != nil && err != io.EOF {
+				t.Fatalf("read: %v", err)
+			}
+			if n == 0 {
+				break
+			}
+		}
+		return time.Since(start)
+	}
+
+	unpaced := paced(0)
+	if unpaced > 2*time.Second {
+		t.Fatalf("unpaced large-frame burst took %v, expected prompt", unpaced)
+	}
+
+	pc := newPacer(Params{OTABaud: baud, MaxFrameBytes: 1024 + 20})
+	want := time.Duration(burst-2) * pc.airTime(1024 + 20)
+	pacedElapsed := paced(baud)
+	if pacedElapsed < want/2 {
+		t.Fatalf("paced large-frame burst took %v, want >= ~%v (frames not held back)",
+			pacedElapsed, want)
+	}
+	if pacedElapsed > want*3+2*time.Second {
+		t.Fatalf("paced large-frame burst took %v, want ~%v", pacedElapsed, want)
+	}
+	if pacedElapsed <= unpaced {
+		t.Fatalf("paced burst (%v) was not slower than unpaced (%v)",
+			pacedElapsed, unpaced)
+	}
+}
