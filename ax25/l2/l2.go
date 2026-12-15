@@ -506,16 +506,16 @@ func (t *Table) t1Expired(c *Conn) {
 	// floor.
 	if c.t1Value > 0 {
 		const t1Ceil = 60 * time.Second
-		cap := t1Ceil
-		if pp.T1Floor > cap {
-			cap = pp.T1Floor
+		t1Cap := t1Ceil
+		if pp.T1Floor > t1Cap {
+			t1Cap = pp.T1Floor
 		}
 		prev := c.t1Value
 		c.t1Value *= 2
-		if prev >= cap {
+		if prev >= t1Cap {
 			c.t1Value = prev
-		} else if c.t1Value > cap {
-			c.t1Value = cap
+		} else if c.t1Value > t1Cap {
+			c.t1Value = t1Cap
 		}
 	}
 	t.startT1(c)

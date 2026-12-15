@@ -1179,3 +1179,58 @@ func TestSendDataEmptyStillSendsIFrame(t *testing.T) {
 		t.Fatalf("empty payload Info len = %d, want 0", len(got[0].Info))
 	}
 }
+
+// TestXIDSplitPausesAtWindowBound: a pre-negotiation chunk (fragmented at the
+// port paclen while gated) must be split at drain time, pause at the
+// negotiated window bound, keep its remainder queued, and continue after the
+// ack — no bytes lost, no oversize frame sent.
+func TestXIDSplitPausesAtWindowBound(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	setSREJ(tbl, 0, true)
+	tbl.params[0].MaxWindow = 7
+	tbl.params[0].Paclen = 1024
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	if c == nil {
+		t.Fatal("setup: no conn")
+	}
+	rec.sent = nil
+	// Queue while gated: fragmented at the port paclen into ONE 512-byte chunk.
+	tbl.SendData(c, 0xF0, make([]byte, 512))
+	if got := len(iframes(rec)); got != 0 {
+		t.Fatalf("sent %d I-frames before XID, want 0 (gated)", got)
+	}
+	// The XID caps the I-field at 128 and the window at 2: the drain splits
+	// the queued chunk, sends two frames, and keeps the remainder queued.
+	cmd := ax25.XIDParams{Modulo: 128, SREJ: ax25.SREJSingle, IFieldLenRxBytes: 128, WindowRx: 2}
+	xf := mkFrame(ax25.XID, "N0CALL-2", "KU0HN-10", pf)
+	xf.Info = cmd.Encode(true)
+	tbl.OnFrame(0, xf)
+	got := iframes(rec)
+	if len(got) != 2 || len(got[0].Info) != 128 || len(got[1].Info) != 128 {
+		t.Fatalf("first burst lens = %v, want [128 128] (window 2)", lens(got))
+	}
+	if o := tbl.Outstanding(c); o != 3 { // 2 unacked + 1 remainder chunk queued
+		t.Fatalf("Outstanding after first burst = %d, want 3", o)
+	}
+	// Ack both: the remaining 256 bytes continue splitting, not vanish.
+	rec.sent = nil
+	tbl.OnFrame(0, mkFrame(ax25.RR, "N0CALL-2", "KU0HN-10", resp, nr(2)))
+	got = iframes(rec)
+	if len(got) != 2 || len(got[0].Info) != 128 || len(got[1].Info) != 128 {
+		t.Fatalf("second burst lens = %v, want [128 128]", lens(got))
+	}
+	if o := tbl.Outstanding(c); o != 2 { // 2 unacked, queue empty
+		t.Fatalf("Outstanding after second burst = %d, want 2", o)
+	}
+}
+
+// lens returns the Info lengths of recorded I-frames (test helper).
+func lens(frames []*ax25.Frame) []int {
+	out := make([]int, len(frames))
+	for i, f := range frames {
+		out[i] = len(f.Info)
+	}
+	return out
+}
