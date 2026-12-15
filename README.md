@@ -377,7 +377,10 @@ ota_baudrate = 1200     # over-the-air baud rate (T1/T2 timers and TX pacing)
 
 **Matching the TNC:** `paclen` must not exceed the TNC's frame capacity —
 UV-K3 v3 TNC firmware supports 1024; DM-32 firmware as of 2.1.0 fits 256 (1 KiB
-planned). Oversize frames are dropped by the TNC. With IL2P framing enabled on
+planned). Oversize frames are dropped by the TNC. These are the radios' buffer
+limits, not AX.25's: v2.2 negotiates the I-field length via XID up to 8191
+bytes (2048-byte frames work against a TNC that can hold them), and 256 bytes
+is the default when no XID exchange takes place. With IL2P framing enabled on
 the TNC, the largest representable frame is ~1023 bytes of AX.25 — keep
 `paclen` at ~1000 or less, or turn FEC off.
 
