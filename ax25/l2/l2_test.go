@@ -1048,3 +1048,119 @@ func TestXIDPeerPaclenCapsOurTXInfo(t *testing.T) {
 		t.Fatalf("I-frame info lens = %v, want [100 100 50]", lens)
 	}
 }
+
+// TestXIDGateHoldsDataUntilNegotiated: the client's first data is queued
+// ~1 RTT before the peer's XID response can arrive. The drain must hold
+// until the exchange completes, then send at the NEGOTIATED size — a frame
+// fragmented at our 1024 port default must never go on the air to a
+// 128-byte peer, because retransmission can never shrink it.
+func TestXIDGateHoldsDataUntilNegotiated(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	setSREJ(tbl, 0, true)
+	tbl.params[0].MaxWindow = 127
+	tbl.params[0].Paclen = 1024
+	c, _ := tbl.Connect(0, "KU0HN-10", "N0CALL-2", nil)
+	tbl.OnFrame(0, mkFrame(ax25.UA, "N0CALL-2", "KU0HN-10", pf, resp))
+	rec.sent = nil
+	tbl.SendData(c, 0xF0, make([]byte, 1024))
+	if got := len(iframes(rec)); got != 0 {
+		t.Fatalf("sent %d I-frames before XID completed, want 0 (gated)", got)
+	}
+	rsp := ax25.XIDParams{Modulo: 128, SREJ: ax25.SREJSingle, IFieldLenRxBytes: 128, WindowRx: 127}
+	xf := mkFrame(ax25.XID, "N0CALL-2", "KU0HN-10", pf, resp)
+	xf.Info = rsp.Encode(false)
+	tbl.OnFrame(0, xf)
+	got := iframes(rec)
+	if len(got) != 8 {
+		t.Fatalf("after XID response sent %d I-frames, want 8 (1024 split into 128-byte frames)", len(got))
+	}
+	for i, f := range got {
+		if len(f.Info) != 128 {
+			t.Fatalf("frame %d Info len = %d, want 128", i, len(f.Info))
+		}
+	}
+}
+
+// TestXIDGateAnswerer: same hold on an incoming SABME link — data queued
+// before the peer's XID command arrives must wait, then drain at the caps
+// the command carries.
+func TestXIDGateAnswerer(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	setSREJ(tbl, 0, true)
+	tbl.params[0].MaxWindow = 7
+	tbl.params[0].Paclen = 1024
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	if c == nil {
+		t.Fatal("setup: no conn")
+	}
+	rec.sent = nil
+	tbl.SendData(c, 0xF0, make([]byte, 256))
+	if got := len(iframes(rec)); got != 0 {
+		t.Fatalf("sent %d I-frames before XID command, want 0 (gated)", got)
+	}
+	cmd := ax25.XIDParams{Modulo: 128, SREJ: ax25.SREJSingle, IFieldLenRxBytes: 128, WindowRx: 2}
+	xf := mkFrame(ax25.XID, "N0CALL-2", "KU0HN-10", pf)
+	xf.Info = cmd.Encode(true)
+	tbl.OnFrame(0, xf)
+	got := iframes(rec)
+	if len(got) != 2 {
+		t.Fatalf("after XID command sent %d I-frames, want 2 (window 2)", len(got))
+	}
+	for i, f := range got {
+		if len(f.Info) != 128 {
+			t.Fatalf("frame %d Info len = %d, want 128", i, len(f.Info))
+		}
+	}
+}
+
+// TestXIDGateExpiresWithoutXID: a peer that never completes XID must not
+// stall the link forever — after the frack-scaled deadline, data drains at
+// the port defaults (exactly today's behavior, one bounded delay later).
+func TestXIDGateExpiresWithoutXID(t *testing.T) {
+	tbl, rec, clk := newHarness(1200)
+	setV22(tbl, 0)
+	setSREJ(tbl, 0, true)
+	tbl.params[0].Paclen = 1024
+	c, _ := tbl.Connect(0, "KU0HN-10", "N0CALL-2", nil)
+	tbl.OnFrame(0, mkFrame(ax25.UA, "N0CALL-2", "KU0HN-10", pf, resp))
+	rec.sent = nil
+	tbl.SendData(c, 0xF0, make([]byte, 256))
+	if got := len(iframes(rec)); got != 0 {
+		t.Fatalf("sent %d I-frames before deadline, want 0 (gated)", got)
+	}
+	clk.advance(10 * time.Second) // past the frack-scaled (3s) deadline
+	got := iframes(rec)
+	if len(got) != 1 {
+		t.Fatalf("after deadline sent %d I-frames, want 1", len(got))
+	}
+	if len(got[0].Info) != 256 {
+		t.Fatalf("Info len = %d, want 256 (port paclen)", len(got[0].Info))
+	}
+}
+
+// TestXIDGateClearedOnXIDRejection: a DM answering our XID releases the hold
+// and keeps the connection (the existing xidPending DM path), so data flows
+// at defaults instead of wedging.
+func TestXIDGateClearedOnXIDRejection(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	setSREJ(tbl, 0, true)
+	tbl.params[0].Paclen = 1024
+	c, _ := tbl.Connect(0, "KU0HN-10", "N0CALL-2", nil)
+	tbl.OnFrame(0, mkFrame(ax25.UA, "N0CALL-2", "KU0HN-10", pf, resp))
+	rec.sent = nil
+	tbl.SendData(c, 0xF0, make([]byte, 256))
+	if got := len(iframes(rec)); got != 0 {
+		t.Fatalf("sent %d I-frames before XID rejection, want 0 (gated)", got)
+	}
+	tbl.OnFrame(0, mkFrame(ax25.DM, "N0CALL-2", "KU0HN-10", pf, resp))
+	if c.State != Connected {
+		t.Fatalf("conn State = %v after XID DM, want Connected", c.State)
+	}
+	if got := len(iframes(rec)); got != 1 {
+		t.Fatalf("after XID rejection sent %d I-frames, want 1 at defaults", got)
+	}
+}

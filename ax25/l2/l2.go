@@ -260,6 +260,7 @@ func (t *Table) remove(port int, local, remote string) {
 	c.t1 = cancelTimer(c.t1)
 	c.t2 = cancelTimer(c.t2)
 	c.t3 = cancelTimer(c.t3)
+	c.txHoldTimer = cancelTimer(c.txHoldTimer)
 	delete(t.conns, k)
 	t.notifyPortSessions(port)
 }
@@ -737,7 +738,7 @@ func (t *Table) Outstanding(c *Conn) int {
 // Coalesces adjacent same-PID chunks up to 256 bytes.
 // Mirrors tncd.py:1339-1385.
 func (t *Table) drainOutbound(c *Conn) {
-	if c.remoteBusy {
+	if c.txHold || c.remoteBusy {
 		return
 	}
 	window := t.txWindowFor(c)
@@ -758,7 +759,8 @@ func (t *Table) drainOutbound(c *Conn) {
 		chunk := append([]byte(nil), entry.data...)
 		pid := entry.pid
 
-		// Coalesce adjacent entries with the same PID up to 256 bytes.
+		// Coalesce adjacent entries with the same PID up to the effective
+		// max info size.
 		for len(c.outQueue) > 0 && len(chunk) < maxInfo {
 			next := c.outQueue[0]
 			if next.pid != pid || len(chunk)+len(next.data) > maxInfo {
@@ -768,18 +770,36 @@ func (t *Table) drainOutbound(c *Conn) {
 			chunk = append(chunk, next.data...)
 		}
 
-		ns := c.sendSeq
-		f := iFrame(c, ns, pid, chunk)
+		// Split a chunk that exceeds the effective max info size: SendData
+		// fragments at the port paclen, so chunks queued before XID lowered
+		// the peer's limit would otherwise drain oversize. The window check
+		// stays inside the loop, so a split pauses at the window bound.
+		for len(chunk) > 0 && int(c.unacked) < window {
+			n := len(chunk)
+			if n > maxInfo {
+				n = maxInfo
+			}
+			part := chunk[:n]
+			chunk = chunk[n:]
 
-		// Store raw bytes in retransmitBuf, record first-TX timestamp.
-		raw := f.Bytes()
-		c.retransmitBuf[ns] = raw
-		c.iframeTimestamps[ns] = t.clock.Now()
-		c.sendSeq = (ns + 1) % c.modulo
-		c.unacked++
-		sentAny = true
+			ns := c.sendSeq
+			f := iFrame(c, ns, pid, part)
 
-		t.sendFrame(c.Port, f)
+			// Store raw bytes in retransmitBuf, record first-TX timestamp.
+			raw := f.Bytes()
+			c.retransmitBuf[ns] = raw
+			c.iframeTimestamps[ns] = t.clock.Now()
+			c.sendSeq = (ns + 1) % c.modulo
+			c.unacked++
+			sentAny = true
+
+			t.sendFrame(c.Port, f)
+		}
+		if len(chunk) > 0 {
+			// Window filled mid-split: keep the remainder at the queue head.
+			c.outQueue = append([]outEntry{{pid: pid, data: chunk}}, c.outQueue...)
+			break
+		}
 	}
 	if sentAny {
 		// Outgoing I-frames piggyback N(R): cancel T2 delayed ACK, start T1.
@@ -1109,6 +1129,11 @@ func (t *Table) dispatchSABME(port int, f *ax25.Frame, src, dst string) {
 	c.t1 = cancelTimer(c.t1)
 	c.t2 = cancelTimer(c.t2)
 	c.t3 = cancelTimer(c.t3)
+	if t.portParams(port).SREJ && c.modulo == 128 {
+		// The peer, as initiator, sends its XID command within a round trip;
+		// hold our first data until it arrives (or the deadline passes).
+		t.startTXHold(c)
+	}
 	if t.hooks.Connected != nil {
 		c.incoming = true
 		t.hooks.Connected(c, true)
@@ -1138,6 +1163,7 @@ func (t *Table) dispatchUA(port int, f *ax25.Frame, src, dst string) {
 		// Initiator XID: the answering peer does not send XID, so we must, to
 		// negotiate SREJ for the (download) direction where tncd is the receiver.
 		if t.portParams(port).SREJ && c.modulo == 128 {
+			t.startTXHold(c)
 			t.sendXIDCommand(c)
 		}
 
@@ -1165,6 +1191,8 @@ func (t *Table) dispatchDM(port int, f *ax25.Frame, src, dst string) {
 	if c.State == Connected && c.xidPending {
 		c.xidPending = false
 		c.srejEnabled = false
+		clearTXHold(c)
+		t.drainOutbound(c)
 		return
 	}
 	if c.State == Connecting {
@@ -1228,6 +1256,8 @@ func (t *Table) dispatchFRMR(port int, f *ax25.Frame, src, dst string) {
 	if c != nil && c.State == Connected && c.xidPending {
 		c.xidPending = false
 		c.srejEnabled = false
+		clearTXHold(c)
+		t.drainOutbound(c)
 		return
 	}
 	if c == nil || c.State != Connected {
@@ -1581,6 +1611,34 @@ func (t *Table) negotiateSREJ(c *Conn, peerSREJ ax25.SREJMode) ax25.SREJMode {
 	return ax25.SREJNone
 }
 
+// startTXHold defers the first drain until the XID exchange resolves. The
+// deadline is the connection-phase patience knob (frack, digi-scaled): one
+// short XID frame on an idle link; expiry releases the hold and proceeds at
+// port defaults, so a peer that never sends XID is delayed by one bounded
+// interval, never stalled.
+func (t *Table) startTXHold(c *Conn) {
+	pp := t.portParams(c.Port)
+	c.txHold = true
+	c.txHoldTimer = cancelTimer(c.txHoldTimer)
+	conn := c
+	var self *engine.Timer
+	self = t.clock.After(setupT1(pp.T1Setup, len(c.Via)), func() {
+		if c.txHoldTimer != self {
+			return // stale
+		}
+		c.txHoldTimer = nil
+		c.txHold = false
+		t.drainOutbound(conn)
+	})
+	c.txHoldTimer = self
+}
+
+// clearTXHold releases the XID negotiation hold and cancels its deadline.
+func clearTXHold(c *Conn) {
+	c.txHold = false
+	c.txHoldTimer = cancelTimer(c.txHoldTimer)
+}
+
 // txWindowFor returns the effective TX window: the peer's XID-advertised
 // receive window when set (never above the port's own window), else the port's.
 func (t *Table) txWindowFor(c *Conn) int {
@@ -1640,6 +1698,8 @@ func (t *Table) dispatchXID(port int, f *ax25.Frame, src, dst string) {
 		neg := t.negotiateSREJ(c, their.SREJ)
 		c.xidPending = false
 		c.srejEnabled = neg >= ax25.SREJSingle
+		clearTXHold(c)
+		t.drainOutbound(c)
 		return
 	}
 	if !f.PF {
@@ -1664,6 +1724,8 @@ func (t *Table) dispatchXID(port int, f *ax25.Frame, src, dst string) {
 	out := respFrame(src, dst, c.Via, ax25.XID, true) // response, F=1
 	out.Info = rsp.Encode(false)
 	t.sendFrame(port, out)
+	clearTXHold(c)
+	t.drainOutbound(c)
 }
 
 // --- helpers ---

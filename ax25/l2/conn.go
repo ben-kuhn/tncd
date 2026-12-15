@@ -93,6 +93,14 @@ type Conn struct {
 	txWindow  int
 	txMaxInfo int
 
+	// txHold defers the first data drain until the XID exchange completes
+	// (or gives up): the peer's advertised receive limits arrive ~1 RTT after
+	// the link is up, and frames fragmented at our port default before then
+	// could never be delivered to a smaller-limit peer — retransmitBuf
+	// replays whole frames, so their size is decided once, here.
+	txHold      bool
+	txHoldTimer *engine.Timer
+
 	// Karn RTT estimation: smoothed RTT and variance, updated in ackFrames.
 	// Retransmitted I-frames are excluded (Karn's algorithm) so an ambiguous
 	// sample cannot poison the estimate.
@@ -152,6 +160,8 @@ func (c *Conn) resetSeqs() {
 	c.srejEnabled = false
 	c.txWindow = 0
 	c.txMaxInfo = 0
+	c.txHold = false
+	c.txHoldTimer = cancelTimer(c.txHoldTimer)
 	c.rxBuf = make(map[uint8]rxEntry)
 	c.srejSent = make(map[uint8]bool)
 }
