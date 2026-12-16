@@ -771,6 +771,8 @@ These are TNCs I own and can test against.  Please feel free to add any TNCs you
 - [x] Kantronics KPC+ (KPC-3+ / KPC-9612+) — OTA-verified at 1200 baud serial, programmatic KISS init via `INTFACE KISS\r` + `RESET\r`. Other Kantronics TNCs are likely to work.
 - [x] AEA PK-232 — OTA-verified at 1200 baud, host serial 9600 8N1, programmatic KISS init via `KISS ON\r` + `RESTART\r`. Note the PK-232 ships from the factory at **1200 7E1** — connect with 7E1 first, then normalize to 8N1 (`AWLEN 8`, `PARITY n`, `PERM`) before flipping to KISS, since KISS framing requires 8-bit clean.
 - [~] AEA DSP-2232 — KISS init verified (same `KISS ON\r` + `RESTART\r` as the PK-232, host serial 9600 8N1). OTA blocked at this station: the DSP-2232's DCD chokes on unsquelched discriminator audio and never keys PTT. Should work with a properly squelched audio feed; not retesting since modern TNCs are strictly better.
+- [x] Quansheng UV-K5 V3 / UV-K1 (USB-C) — [KISS TNC firmware](https://github.com/ben-kuhn/uvk5_v3-tnc), 1200 baud
+- [x] Baofeng DM-32UV (USB programming cable) — [KISS TNC firmware](https://github.com/ben-kuhn/DM32-nxdn-p25), 1200 baud
 
 ## Running Tests
 
