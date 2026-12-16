@@ -222,6 +222,7 @@
     <h2>Contents</h2>
     <ol>
       <li><a href="#what-is-tncd">What is tncd?</a></li>
+      <li><a href="#tested-platforms">Tested Platforms</a></li>
       <li><a href="#install">Install</a></li>
       <li><a href="#configuration">Configuration</a></li>
       <li><a href="#running-tncd">Running tncd</a></li>
@@ -254,6 +255,33 @@
       connection, or Bluetooth. Multiple AGWPE client programs can share the same TNC through
       a single <code>tncd</code> instance &mdash; for example, you could run PAT and Xastir
       at the same time.
+    </p>
+  </section>
+
+  <!-- ============================================================ -->
+  <section id="tested-platforms">
+    <h2>Tested Platforms</h2>
+    <p>
+      <code>tncd</code> is tested over the air against real hardware and software.
+      Platforms verified on the air include:
+    </p>
+    <ul>
+      <li><strong>Quansheng UV-K5 V3 / UV-K1</strong> &mdash; running the
+        <a href="https://github.com/ben-kuhn/uvk5_v3-tnc">KISS TNC firmware</a>
+        over USB-C (1200 baud)</li>
+      <li><strong>Baofeng DM-32UV</strong> &mdash; running the
+        <a href="https://github.com/ben-kuhn/DM32-nxdn-p25">KISS TNC firmware</a>
+        over the USB programming cable (1200 baud)</li>
+      <li><strong>Serial TNCs</strong> &mdash; Kantronics KPC+ family (KPC-3+ / KPC-9612+),
+        Kenwood TS-2000 and TH-D7A, AEA PK-232</li>
+      <li><strong>Bluetooth TNCs</strong> &mdash; Mobilinkd TNC3 / TNC4, BTECH UV-PRO,
+        Radioddity GA-5WB / DB-50B</li>
+      <li><strong>Software TNCs</strong> &mdash; Dire Wolf and QtSoundModem</li>
+    </ul>
+    <p>
+      TNCs not listed here may still work. See the
+      <a href="https://github.com/ben-kuhn/tncd/blob/main/README.md#compatibility">README
+      compatibility list</a> for the latest verified results.
     </p>
   </section>
 
