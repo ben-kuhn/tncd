@@ -1,22 +1,16 @@
 # tncd — AGWPE-to-KISS Bridge
 
-> **tncd 2.0 (Go) is the current release.** It is a from-scratch **Go rewrite** —
-> a single static binary with no Python runtime, plus AX.25 v2.2
-> (SABME/modulo-128, XID, SREJ), native Bluetooth SPP, and **cross-platform
-> builds**: Linux, **Windows** (with a self-installer GUI and a native Windows
-> service), macOS, and FreeBSD. It is what the public `apt.tncd.dev` /
-> `rpm.tncd.dev` repositories serve, and what this README documents.
-> The **1.3.x Python line is maintenance-only** (security fixes only, no new
-> features) on the [`v1` branch](https://github.com/ben-kuhn/tncd/tree/v1); grab
-> the final Python release (**v1.3.3**) from the
-> [GitHub releases](https://github.com/ben-kuhn/tncd/releases) if you depend on
-> it. **Windows and macOS are available only on the 2.x Go line.**
+> **tncd** is a single static binary with AX.25 v2.2 (SABME/modulo-128, XID,
+> SREJ), native Bluetooth SPP, and **cross-platform builds**: Linux,
+> **Windows** (with a self-installer GUI and a native Windows service), macOS,
+> and FreeBSD. It is what the public `apt.tncd.dev` / `rpm.tncd.dev`
+> repositories serve.
 
 A userspace bridge that lets AGWPE-compatible applications (PAT/Winlink, Paracon,
 Xastir) communicate with KISS TNCs, including full AX.25 connected-mode support.
-Tested over the air with real BBS andWinlink sessions at 1200 baud. Developed
-because Linux kernel 7.1 removed native AX.25 kernel support, breaking applications
-that previously relied on `AF_AX25` sockets.
+Tested over the air. Developed because Linux kernel 7.1 removed native AX.25
+kernel support, breaking applications that previously relied on `AF_AX25`
+sockets.
 
 Bluetooth TNCs are first-class citizens and handled directly by tncd.  The old-
 fashoned workflow of running rfcomm, then kissattach, then starting your software
@@ -240,8 +234,7 @@ yay -S tncd
 
 ### From source (Go)
 
-tncd 2.0 is a single static Go binary (no runtime dependencies). Build it with
-Go 1.24+:
+tncd is a single static Go binary. Build it with Go 1.24+:
 
 ```bash
 git clone https://github.com/ben-kuhn/tncd.git
@@ -253,13 +246,7 @@ CGO_ENABLED=0 go build -o tncd ./cmd/tncd
 Cross-compile for another platform with `GOOS`/`GOARCH`, e.g.
 `GOOS=windows GOARCH=amd64 go build -o tncd.exe ./cmd/tncd`.
 
-> Building the older **1.3.x Python** line instead? It lives on the
-> [`v1` branch](https://github.com/ben-kuhn/tncd/tree/v1).
-
 ### Windows
-
-> Windows is supported only on the **2.x Go line** — there is no Windows
-> build of the 1.3.x Python line.
 
 Download `tncd-<version>-windows-amd64.zip` (or `-arm64`) from the
 [GitHub releases](https://github.com/ben-kuhn/tncd/releases), unzip, and
@@ -275,8 +262,7 @@ Command-line equivalents are also available: `tncd.exe ports`,
 
 ### macOS / FreeBSD
 
-> Also 2.x-Go-line-only, and without OS service integration — run it yourself or
-> wrap it in a launchd/rc unit.
+> No OS service integration — run it yourself or wrap it in a launchd/rc unit.
 
 Download the matching `tncd-<version>-macos-*.tar.gz` /
 `tncd-<version>-freebsd-amd64.tar.gz` from the
@@ -347,7 +333,7 @@ ota_baudrate = 1200     # over-the-air baud rate (T1/T2 timers and TX pacing)
 # [ax25]
 # max_window = 3        # default window, 1..127; v2.0 ports max 7
 
-# --- 2.0 (Go line) only: optional extra frontends, disabled by default ---
+# --- Optional extra frontends, disabled by default ---
 
 # KISS-over-TCP passthrough (Direwolf-8001 style): lets KISS-native apps
 # (woad, mobile clients, kissutil) share this TNC alongside AGWPE clients.
@@ -383,9 +369,9 @@ exchange takes place. With IL2P framing enabled on the TNC, the largest
 representable frame is ~1023 bytes of AX.25 — keep `paclen` at ~1000 or less,
 or turn FEC off.
 
-### Monitoring API (2.0 Go line)
+### Monitoring API
 
-The 2.0 Go build can expose a small HTTP API for dashboards and web tooling. It
+tncd can expose a small HTTP API for dashboards and web tooling. It
 is **disabled by default**; enable it with an `[api]` section. It is
 **unauthenticated** — its protections are that it is bound to `127.0.0.1` by
 default, off unless you turn it on, and read-only apart from the single
@@ -415,7 +401,7 @@ curl http://127.0.0.1:8002/api/status
 curl -N http://127.0.0.1:8002/api/events   # live event stream
 ```
 
-### Rig Control (2.0 Go line, Benshi radios only)
+### Rig Control (Benshi radios only)
 
 tncd can expose frequency (and optional PTT) control for **Benshi-protocol
 radios only** — BTech UV-Pro, RadioOddity GA-5WB, RadioOddity DB-50B,
