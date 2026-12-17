@@ -222,7 +222,7 @@
     <h2>Contents</h2>
     <ol>
       <li><a href="#what-is-tncd">What is tncd?</a></li>
-      <li><a href="#tested-platforms">Tested Platforms</a></li>
+      <li><a href="#tested-tncs">Tested TNCs</a></li>
       <li><a href="#install">Install</a></li>
       <li><a href="#configuration">Configuration</a></li>
       <li><a href="#running-tncd">Running tncd</a></li>
@@ -259,11 +259,11 @@
   </section>
 
   <!-- ============================================================ -->
-  <section id="tested-platforms">
-    <h2>Tested Platforms</h2>
+  <section id="tested-tncs">
+    <h2>Tested TNCs</h2>
     <p>
       <code>tncd</code> is tested over the air against real hardware and software.
-      Platforms verified on the air include:
+      Verified TNCs include:
     </p>
     <ul>
       <li><strong>Quansheng UV-K5 V3 / UV-K1</strong> &mdash; running the
@@ -272,11 +272,11 @@
       <li><strong>Baofeng DM-32UV</strong> &mdash; running the
         <a href="https://github.com/ben-kuhn/DM32-nxdn-p25">KISS TNC firmware</a>
         over the USB programming cable (1200 baud)</li>
-      <li><strong>Serial TNCs</strong> &mdash; Kantronics KPC+ family (KPC-3+ / KPC-9612+),
-        Kenwood TS-2000 and TH-D7A, AEA PK-232</li>
-      <li><strong>Bluetooth TNCs</strong> &mdash; Mobilinkd TNC3 / TNC4, BTECH UV-PRO,
-        Radioddity GA-5WB / DB-50B</li>
-      <li><strong>Software TNCs</strong> &mdash; Dire Wolf and QtSoundModem</li>
+      <li><strong>Kantronics KPC+ family</strong> (KPC-3+ / KPC-9612+), <strong>Kenwood
+        TS-2000</strong> and <strong>TH-D7A</strong>, <strong>AEA PK-232</strong> &mdash; serial TNCs</li>
+      <li><strong>Mobilinkd TNC3 / TNC4</strong>, <strong>BTECH UV-PRO</strong>,
+        <strong>Radioddity GA-5WB / DB-50B</strong> &mdash; Bluetooth TNCs</li>
+      <li><strong>Dire Wolf</strong> and <strong>QtSoundModem</strong> &mdash; software TNCs</li>
     </ul>
     <p>
       TNCs not listed here may still work. See the
@@ -290,9 +290,8 @@
     <h2>Install</h2>
 
     <p>
-      Pick your operating system below. If you installed your Linux distribution recently,
-      you probably already have the two dependencies (<code>python3</code> and
-      <code>bluez</code>) &mdash; the packages handle everything else.
+      Pick your operating system below. Every package is a single static binary with
+      no runtime dependencies.
     </p>
 
     <div class="tabs">
@@ -400,46 +399,15 @@ in {
     </div>
 
     <div class="tab-content" id="tab-gentoo">
-      <p><strong>The Gentoo overlay currently packages the 1.3.x Python line</strong>
-        (maintenance-only; a Go ebuild for the 2.x line is pending). It includes the
-        package and its Python dependencies
-        (<code>kiss3</code>, <code>ax253</code>, <code>pyham-ax25</code>). The overlay is in the
-        <code>packaging/gentoo-overlay/</code> subdirectory of the tncd repository.</p>
-
-      <p>Create a repos.conf entry for the overlay:</p>
-      <pre><code># /etc/portage/repos.conf/ham-radio.conf
-[ham-radio]
-location = /var/db/repos/ham-radio
-sync-type = git
-sync-uri = https://github.com/ben-kuhn/tncd.git
-sync-depth = 1
-auto-sync = yes</code></pre>
-      <p>Since the overlay is in a subdirectory, set up a symlink after syncing:</p>
-      <pre><code># Initial sync to clone the repo
-sudo emaint sync -r ham-radio
-
-# Point Portage at the overlay subdirectory
-sudo mv /var/db/repos/ham-radio /var/db/repos/ham-radio-repo
-sudo ln -s /var/db/repos/ham-radio-repo/packaging/gentoo-overlay \
-  /var/db/repos/ham-radio
-
-# Install tncd
-sudo emerge --ask net-misc/tncd</code></pre>
-      <p>To enable Bluetooth SPP support, set the <code>bluetooth</code> USE flag:</p>
-      <pre><code># /etc/portage/package.use
-net-misc/tncd bluetooth</code></pre>
-      <p>After installation, copy the example config and edit it:</p>
-      <pre><code>sudo cp /etc/tncd.ini.example /etc/tncd.ini
-sudo nano /etc/tncd.ini</code></pre>
-      <div class="note">
-        The overlay provides ebuilds for <code>dev-python/kiss3</code>,
-        <code>dev-python/ax253</code>, and <code>dev-python/pyham-ax25</code> since these
-        are not yet in the main Gentoo repository.
-      </div>
+      <p>A Gentoo ebuild is not packaged yet. Build from source with Go 1.24+:</p>
+      <pre><code>git clone https://github.com/ben-kuhn/tncd.git
+cd tncd
+CGO_ENABLED=0 go build -o tncd ./cmd/tncd
+./tncd -c tncd.ini</code></pre>
     </div>
 
     <div class="tab-content" id="tab-macos">
-      <p><strong>2.x Go line only</strong>, no OS service integration. Download the
+      <p>No OS service integration. Download the
         matching <code>tncd-<em>&lt;version&gt;</em>-macos-arm64.tar.gz</code> (Apple silicon) or
         <code>-macos-amd64.tar.gz</code> (Intel) from the
         <a href="https://github.com/ben-kuhn/tncd/releases">releases</a>, then:</p>
@@ -463,8 +431,7 @@ xattr -dr com.apple.quarantine ./tncd
     </div>
 
     <div class="tab-content" id="tab-windows">
-      <p><strong>Windows is 2.x-Go-line only</strong> (there is no Windows build of the
-        1.3.x Python line). Download <code>tncd-<em>&lt;version&gt;</em>-windows-amd64.zip</code>
+      <p>Download <code>tncd-<em>&lt;version&gt;</em>-windows-amd64.zip</code>
         (or <code>-arm64</code>) from the
         <a href="https://github.com/ben-kuhn/tncd/releases">releases</a>, unzip, and
         <strong>double-click <code>tncd.exe</code></strong>.</p>
@@ -742,9 +709,9 @@ tx_delay = 50</code></pre>
       causing duplicate connections or spurious responses.
     </div>
 
-    <h3>[kisstcp] &mdash; KISS-over-TCP Passthrough <span style="color:var(--yellow,#d29922)">(2.0)</span></h3>
+    <h3>[kisstcp] &mdash; KISS-over-TCP Passthrough</h3>
     <p>
-      The 2.0 (Go) line can expose a Direwolf-8001-style KISS-over-TCP listener so
+      <code>tncd</code> can expose a Direwolf-8001-style KISS-over-TCP listener so
       KISS-native applications (woad, mobile clients, <code>kissutil</code>) can share
       a TNC alongside AGWPE clients. Disabled by default.
     </p>
@@ -753,9 +720,9 @@ enabled = true
 listen_host = 127.0.0.1
 listen_port = 8001</code></pre>
 
-    <h3>[api] &mdash; Read-only Monitoring API <span style="color:var(--yellow,#d29922)">(2.0)</span></h3>
+    <h3>[api] &mdash; Read-only Monitoring API</h3>
     <p>
-      The 2.0 (Go) line can expose a small read-only HTTP API for dashboards and web
+      <code>tncd</code> can expose a small read-only HTTP API for dashboards and web
       tooling. Disabled by default.
     </p>
     <ul>
@@ -785,7 +752,7 @@ listen_port = 8002</code></pre>
     <pre><code># If installed from a package (Linux) or the Windows installer
 tncd -c /etc/tncd.ini
 
-# If built from source (2.0 Go): CGO_ENABLED=0 go build -o tncd ./cmd/tncd
+# If built from source: CGO_ENABLED=0 go build -o tncd ./cmd/tncd
 ./tncd -c tncd.ini</code></pre>
 
     <p>
@@ -926,7 +893,7 @@ ota_baudrate = 1200</code></pre>
 
     <h3>Step 3: Bluetooth prerequisites</h3>
     <p>
-      The <strong>2.0 Go binary</strong> has Bluetooth support built in &mdash; no extra
+      <code>tncd</code> has Bluetooth support built in &mdash; no extra
       dependencies to install. On <strong>Linux</strong>, just make sure BlueZ
       (<code>bluetoothd</code>) is running and your user is in the <code>bluetooth</code> group:
     </p>

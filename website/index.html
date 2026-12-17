@@ -173,25 +173,12 @@
     <p>
       <code>tncd</code> is a userspace bridge that lets AGWPE-compatible applications (Winlink,
       Xastir, APRSIS32, etc.) talk to KISS TNCs — serial, TCP, or Bluetooth.
-      Tested over the air.
-    </p>
-    <p>
-      Verified on the air with serial, Bluetooth and USB TNCs, software TNCs, and the
-      <a href="https://github.com/ben-kuhn/uvk5_v3-tnc">Quansheng UV-K5 V3 / UV-K1</a> and
-      <a href="https://github.com/ben-kuhn/DM32-nxdn-p25">Baofeng DM-32UV</a> KISS TNC
-      firmware.
+      Tested over the air — see the <a href="docs.html#tested-tncs">tested TNC list</a>.
     </p>
     <p>
       It implements full AX.25 connected mode including SABM/UA handshake, I-frame sequencing,
       delayed acknowledgement, and dynamic T1/T2 timers — with no kernel AX.25 stack required.
     </p>
-    <div class="note">
-      <strong>tncd 2.0 (Go) is the current stable release</strong> — a single-binary
-      Go rewrite adding AX.25 v2.2, native Bluetooth, and <strong>Windows, macOS, and
-      FreeBSD</strong> builds, served by the repos above. The 1.3.x Python line is
-      maintenance-only on the <code>v1</code> branch. Windows and macOS are
-      Go-line only.
-    </div>
     <div class="arch-list">
       <span class="arch-tag">x86_64</span>
       <span class="arch-tag">i686</span>
@@ -255,23 +242,8 @@ makepkg -si</code></pre>
     </div>
 
     <div class="tab-content" id="tab-gentoo">
-      <p>tncd is available via a custom overlay that includes the package and its Python dependencies.</p>
-      <pre><code># Clone the overlay
-sudo mkdir -p /var/db/repos
-sudo git clone https://github.com/ben-kuhn/tncd.git \
-  /var/db/repos/tncd
-
-# Register the overlay
-cat &lt;&lt;'EOF' | sudo tee /etc/portage/repos.conf/tncd.conf
-[tncd]
-location = /var/db/repos/tncd/packaging/gentoo-overlay
-EOF
-
-# Install (add bluetooth USE flag for BT support)
-sudo emerge --ask net-misc/tncd</code></pre>
-      <p style="margin-top:1rem;">The overlay also provides ebuilds for
-        <code>dev-python/kiss3</code>, <code>dev-python/pyham-ax25</code>,
-        and <code>dev-python/ax253</code>.</p>
+      <p>A Gentoo ebuild is not packaged yet. Build from source with Go
+        (see the <a href="https://github.com/ben-kuhn/tncd/blob/main/README.md">README</a>).</p>
     </div>
 
     <div class="tab-content" id="tab-nixos">
@@ -305,9 +277,7 @@ in {
 
     <div class="tab-content" id="tab-macos">
       <p style="margin-bottom:0.75rem;">
-        <strong>macOS is available on the 2.x Go line only</strong>,
-        and without OS service integration — run it yourself or
-        wrap it in a launchd unit.
+        No OS service integration — run it yourself or wrap it in a launchd unit.
       </p>
       <p>
         Download the matching
@@ -335,10 +305,6 @@ xattr -dr com.apple.quarantine ./tncd
     </div>
 
     <div class="tab-content" id="tab-windows">
-      <p style="margin-bottom:0.75rem;">
-        <strong>Windows is available on the 2.x Go line only</strong>
-        — there is no Windows build of the 1.3.x Python line.
-      </p>
       <p>
         Download <code>tncd-<em>&lt;version&gt;</em>-windows-amd64.zip</code>
         (or <code>-arm64</code>) from the
@@ -363,8 +329,7 @@ tncd.exe uninstall</code></pre>
 
     <div class="note">
       Every package on this page is the same <strong>single static Go binary</strong> with
-      no runtime dependencies. (The Gentoo overlay still packages the 1.3.x Python
-      line — a Go ebuild is pending.)
+      no runtime dependencies.
     </div>
   </section>
 
