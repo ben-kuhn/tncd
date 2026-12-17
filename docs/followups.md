@@ -345,11 +345,15 @@ logged: a frame vanishing between "handed over" and the relink is invisible
 today. At minimum, log the drop when a relink discards queued or in-flight
 frames; a stronger fix would requeue them behind the new link's sequence state.
 
-### 19. The Gentoo overlay still packages the 1.3.x Python line
-The newest tncd ebuild in `packaging/gentoo-overlay/` is the Python 1.0-era
+### 19. The Gentoo overlay still packages the 1.3.x Python line — FIXED 2026-12-17
+~~The newest tncd ebuild in `packaging/gentoo-overlay/` is the Python 1.0-era
 tree (with `dev-python/kiss3` and friends). Since v2.0.0 the public repos serve
 the Go line, so the overlay needs a `go-module` ebuild. The website's Gentoo
-tabs say so until one exists.
+tabs say so until one exists.~~
+Rebuilt as a `go-module` overlay for tncd 2: `net-misc/tncd-2.1.0` (with a
+dependency tarball hosted at `https://tncd.dev/distfiles/`), `acct-user/tncd`
+and `acct-group/tncd`; the Python 1.x ebuilds and `dev-python/*` packages were
+removed. The website Gentoo tabs now document the new install steps.
 
 ## Radio / operational (not tncd bugs, but they cost hours)
 

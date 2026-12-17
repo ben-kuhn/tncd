@@ -5,8 +5,4 @@
 		<email>ku0hn@ku0hn.radio</email>
 		<name>Ben Kuhn</name>
 	</maintainer>
-	<upstream>
-		<remote-id type="pypi">pyham-ax25</remote-id>
-		<remote-id type="github">mfncooper/pyham_ax25</remote-id>
-	</upstream>
 </pkgmetadata>

@@ -242,8 +242,26 @@ makepkg -si</code></pre>
     </div>
 
     <div class="tab-content" id="tab-gentoo">
-      <p>A Gentoo ebuild is not packaged yet. Build from source with Go
-        (see the <a href="https://github.com/ben-kuhn/tncd/blob/main/README.md">README</a>).</p>
+      <p>tncd is packaged in the repository's Gentoo overlay
+        (<code>packaging/gentoo-overlay</code>):</p>
+      <pre><code># Clone the repository and register the overlay
+sudo mkdir -p /var/db/repos
+sudo git clone --depth 1 https://github.com/ben-kuhn/tncd.git \
+  /var/db/repos/tncd-repo
+sudo ln -s /var/db/repos/tncd-repo/packaging/gentoo-overlay \
+  /var/db/repos/ham-radio
+
+cat &lt;&lt;'EOF' | sudo tee /etc/portage/repos.conf/ham-radio.conf
+[ham-radio]
+location = /var/db/repos/ham-radio
+EOF
+
+# Install
+sudo emerge --ask net-misc/tncd</code></pre>
+      <p style="margin-top:1rem;">Enable the <code>bluetooth</code> USE flag
+        (<code>net-misc/tncd bluetooth</code> in <code>/etc/portage/package.use</code>)
+        for Bluetooth SPP support, then add the service user to the
+        <code>bluetooth</code> group: <code>sudo usermod -a -G bluetooth tncd</code>.</p>
     </div>
 
     <div class="tab-content" id="tab-nixos">

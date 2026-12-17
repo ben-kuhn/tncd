@@ -5,8 +5,4 @@
 		<email>ku0hn@ku0hn.radio</email>
 		<name>Ben Kuhn</name>
 	</maintainer>
-	<upstream>
-		<remote-id type="pypi">ax253</remote-id>
-		<remote-id type="github">python-aprs/ax253</remote-id>
-	</upstream>
 </pkgmetadata>

@@ -399,11 +399,33 @@ in {
     </div>
 
     <div class="tab-content" id="tab-gentoo">
-      <p>A Gentoo ebuild is not packaged yet. Build from source with Go 1.24+:</p>
-      <pre><code>git clone https://github.com/ben-kuhn/tncd.git
-cd tncd
-CGO_ENABLED=0 go build -o tncd ./cmd/tncd
-./tncd -c tncd.ini</code></pre>
+      <p><code>tncd</code> is packaged in the repository's Gentoo overlay
+        (<code>packaging/gentoo-overlay</code>). Clone the repository and register the
+        overlay:</p>
+      <pre><code># Clone the repository (the overlay is in packaging/gentoo-overlay)
+sudo mkdir -p /var/db/repos
+sudo git clone --depth 1 https://github.com/ben-kuhn/tncd.git \
+  /var/db/repos/tncd-repo
+sudo ln -s /var/db/repos/tncd-repo/packaging/gentoo-overlay \
+  /var/db/repos/ham-radio
+
+# Register the overlay
+cat &lt;&lt;'EOF' | sudo tee /etc/portage/repos.conf/ham-radio.conf
+[ham-radio]
+location = /var/db/repos/ham-radio
+EOF
+
+# Install
+sudo emerge --ask net-misc/tncd</code></pre>
+      <p>To enable Bluetooth SPP support, set the <code>bluetooth</code> USE flag and add
+        the service user to the <code>bluetooth</code> group:</p>
+      <pre><code># /etc/portage/package.use
+net-misc/tncd bluetooth
+
+sudo usermod -a -G bluetooth tncd</code></pre>
+      <p>After installation, copy the example config and edit it:</p>
+      <pre><code>sudo cp /etc/tncd.ini.example /etc/tncd.ini
+sudo nano /etc/tncd.ini</code></pre>
     </div>
 
     <div class="tab-content" id="tab-macos">

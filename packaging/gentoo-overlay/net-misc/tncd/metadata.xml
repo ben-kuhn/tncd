@@ -12,7 +12,7 @@
 		TNC ports.
 	</longdescription>
 	<use>
-		<flag name="bluetooth">Enable Bluetooth SPP support via D-Bus (dbus-python, PyGObject)</flag>
+		<flag name="bluetooth">Pull in BlueZ for Bluetooth SPP TNC support</flag>
 	</use>
 	<upstream>
 		<remote-id type="github">ben-kuhn/tncd</remote-id>
