@@ -9,7 +9,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # NOT go-version-file: go.mod. That directive is the language/minimum
       # version (1.25.13), and pinning CI to it meant every single commit --
@@ -20,19 +20,37 @@ jobs:
       # instead of requiring a go.mod bump every time one does -- and a newer
       # toolchain building an older `go` directive is normal and supported.
       # go.mod stays where it is so local builds are not forced to upgrade.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
 
       - name: Unit tests
         # -count=1 disables the test cache: a cached pass can mask a flaky
         # test that only fails on some runs (e.g. map-iteration-order bugs).
-        run: CGO_ENABLED=0 go test -count=1 ./...
+        # Failing test lines are emitted as workflow-error annotations so a red
+        # run names the test even when the job log isn't easily reachable.
+        run: |
+          set +e
+          CGO_ENABLED=0 go test -count=1 ./... 2>&1 | tee /tmp/unit.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E '^[[:space:]]*--- FAIL:|^FAIL|^panic:' /tmp/unit.log | head -20 |
+              while IFS= read -r line; do echo "::error::${line}"; done
+          fi
+          exit "$status"
 
       - name: Repeat timing-sensitive packages
         # Ordering/timing bugs in the serialized core often need a second run
         # with a different map/schedule order to surface.
-        run: CGO_ENABLED=0 go test -count=2 ./ax25/l2/ ./internal/bridge/ ./internal/engine/
+        run: |
+          set +e
+          CGO_ENABLED=0 go test -count=2 ./ax25/l2/ ./internal/bridge/ ./internal/engine/ 2>&1 | tee /tmp/repeat.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E '^[[:space:]]*--- FAIL:|^FAIL|^panic:' /tmp/repeat.log | head -20 |
+              while IFS= read -r line; do echo "::error::${line}"; done
+          fi
+          exit "$status"
 
       - name: Vet
         run: CGO_ENABLED=0 go vet ./...
@@ -62,7 +80,7 @@ jobs:
       # push, which is strictly better coverage. Per-commit key with a prefix
       # restore, so each run seeds from the latest corpus and saves its own.
       - name: Fuzz corpus cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/go-build/fuzz
           key: fuzz-corpus-${{ github.sha }}
@@ -122,11 +140,11 @@ jobs:
   vulncheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Must match the test job: govulncheck reports standard-library
       # vulnerabilities against whichever toolchain runs it.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
 
