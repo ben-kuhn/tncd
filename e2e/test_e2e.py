@@ -57,6 +57,17 @@ def wait_for_port(port, host="127.0.0.1", timeout=60.0):
     raise TimeoutError(f"Port {port} not ready after {timeout}s")
 
 
+# PW_TIMEOUT bounds every pw-* control call (pw-dump/pw-cli/pw-metadata/pw-link).
+# These are round-trips against the running PipeWire daemon, and under a heavily
+# loaded box (a full nix build can push load past 20) a client's first connection
+# or a metadata mutation can take multiple seconds. 5s timeouts turned the
+# harness into a load detector — every fixture errored before any test ran —
+# while the audio assertions themselves already tolerate (and detect) real
+# glitching. 30s keeps the harness usable on a busy box without masking
+# failures: a call that still has not completed in 30s is a real problem.
+PW_TIMEOUT = 30
+
+
 def kill_proc(proc):
     """Terminate a subprocess, escalating to SIGKILL if needed."""
     if proc.poll() is not None:
@@ -83,7 +94,7 @@ def get_pw_ports(pid):
       - alsa_capture.direwolf: input_MONO (RX audio), monitor_MONO
     """
     result = subprocess.run(
-        ["pw-dump"], capture_output=True, text=True, timeout=5,
+        ["pw-dump"], capture_output=True, text=True, timeout=PW_TIMEOUT,
     )
     data = json.loads(result.stdout)
 
@@ -143,7 +154,7 @@ def pw_disconnect_links(port_ids, pw_data):
             link_id = obj["id"]
             subprocess.run(
                 ["pw-link", "-d", str(link_id)],
-                capture_output=True, timeout=5,
+                capture_output=True, timeout=PW_TIMEOUT,
             )
 
 
@@ -169,7 +180,7 @@ def pw_set_capture_volume(pid, volume, pw_data):
             subprocess.run(
                 ["pw-cli", "s", str(obj["id"]),
                  "Props", f"{{ channelVolumes: [{volume}] }}"],
-                capture_output=True, timeout=5,
+                capture_output=True, timeout=PW_TIMEOUT,
             )
 
 
@@ -182,7 +193,7 @@ def pw_configure_for_test():
     """
     result = subprocess.run(
         ["pw-metadata", "-n", "settings"],
-        capture_output=True, text=True, timeout=5,
+        capture_output=True, text=True, timeout=PW_TIMEOUT,
     )
     original = {}
     for line in result.stdout.splitlines():
@@ -203,7 +214,7 @@ def pw_configure_for_test():
     for key, value in settings.items():
         subprocess.run(
             ["pw-metadata", "-n", "settings", "0", key, value],
-            capture_output=True, timeout=5,
+            capture_output=True, timeout=PW_TIMEOUT,
         )
 
     return original
@@ -222,7 +233,7 @@ def pw_restore_settings(original=None):
                 "clock.min-quantum", "clock.max-quantum"):
         subprocess.run(
             ["pw-metadata", "-n", "settings", "-d", "0", key],
-            capture_output=True, timeout=5,
+            capture_output=True, timeout=PW_TIMEOUT,
         )
 
 
@@ -244,11 +255,11 @@ def pw_loopback_pair(name):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + PW_TIMEOUT
     while time.monotonic() < deadline:
         result = subprocess.run(
             ["pw-cli", "ls", "Node"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, timeout=PW_TIMEOUT,
         )
         if f'node.name = "{src}"' in result.stdout and \
            f'node.name = "{sink}"' in result.stdout:
@@ -282,7 +293,7 @@ def pw_crosslink(pid_a, pid_b):
 
     # Get full pw-dump data for finding links and setting volumes
     result = subprocess.run(
-        ["pw-dump"], capture_output=True, text=True, timeout=5,
+        ["pw-dump"], capture_output=True, text=True, timeout=PW_TIMEOUT,
     )
     pw_data = json.loads(result.stdout)
 
@@ -292,13 +303,13 @@ def pw_crosslink(pid_a, pid_b):
     # Cross-link: A TX → B RX
     subprocess.run(
         ["pw-link", str(ports_a["tx_output"]), str(ports_b["rx_input"])],
-        capture_output=True, timeout=5, check=True,
+        capture_output=True, timeout=PW_TIMEOUT, check=True,
     )
 
     # Cross-link: B TX → A RX
     subprocess.run(
         ["pw-link", str(ports_b["tx_output"]), str(ports_a["rx_input"])],
-        capture_output=True, timeout=5, check=True,
+        capture_output=True, timeout=PW_TIMEOUT, check=True,
     )
 
     # Set capture volumes for ~50 audio level on Direwolf's scale
