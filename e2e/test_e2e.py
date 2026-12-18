@@ -225,14 +225,33 @@ def pw_restore_settings(original=None):
 
     Deletes the runtime overrides applied by pw_configure_for_test() so
     PipeWire falls back to its configured default.clock.* values.  We
-    deliberately do NOT replay a captured snapshot: replaying a snapshot
-    taken while the graph was already in a bad state would re-break audio.
-    ``original`` is accepted for backwards compatibility and ignored.
+    deliberately do NOT replay a captured snapshot for the quantum keys:
+    replaying a snapshot taken while the graph was already in a bad state
+    would re-break audio.
+
+    EXCEPTION — clock.allowed-rates must never be deleted.  PipeWire's
+    settings-metadata handler (src/pipewire/settings.c, 1.6.12 through
+    current master) NULL-guards every other clock.* key with
+    ``value ? atoi(value) : 0``, but the clock.allowed-rates branch calls
+    parse_uint32_array(value) unconditionally, and that strlen()s its
+    argument.  A metadata DELETE — which pw-metadata -d sends as a
+    NULL-valued set_property — therefore SIGSEGVs the daemon.  Every e2e
+    session that reached this restore killed pipewire: restart loop, a
+    ~100MB core dump per crash (the I/O stalls), and every audio client —
+    the desktop's browser included — stalled on reconnect (the periodic
+    freezes).  So the pre-test value captured by pw_configure_for_test()
+    is replayed instead: same end state, no crash.  With no capture,
+    leave the key alone rather than send the crashing delete.
     """
-    for key in ("clock.allowed-rates", "clock.quantum",
-                "clock.min-quantum", "clock.max-quantum"):
+    for key in ("clock.quantum", "clock.min-quantum", "clock.max-quantum"):
         subprocess.run(
             ["pw-metadata", "-n", "settings", "-d", "0", key],
+            capture_output=True, timeout=PW_TIMEOUT,
+        )
+    if original and original.get("clock.allowed-rates"):
+        subprocess.run(
+            ["pw-metadata", "-n", "settings", "0",
+             "clock.allowed-rates", original["clock.allowed-rates"]],
             capture_output=True, timeout=PW_TIMEOUT,
         )
 
