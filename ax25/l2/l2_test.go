@@ -1422,3 +1422,120 @@ func TestSABMAfterSABMEFallbackIsRetransmitNotReconnect(t *testing.T) {
 		t.Fatalf("UA count = %d, want 2 (one per SABME/SABM — peer must still be answered)", n)
 	}
 }
+
+// TestSABMFallbackWithBannerOutstandingFoldsSendWindow is the nasty corner the
+// bare modulo swap left open: the peer misses our UA AND falls back
+// SABME→SABM while the banner is still unacked. The stored retransmitBuf raws
+// were encoded mod-128 and retransmitRange parses them with the CURRENT modulo
+// — a mod-128 control byte misparses under mod-8 — and the peer, still in its
+// connect-retransmit state, has V(R)=0 and expects our data from N(S)=0. So the
+// unacked payloads must come back as fresh mod-8 I-frames from N(S)=0, exactly
+// once per modulo change, with the session still indicated only once.
+func TestSABMFallbackWithBannerOutstandingFoldsSendWindow(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	banner := "[WL2K-5.0-B2FWIHJM$]\r"
+	tbl.SendData(c, 0xF0, []byte(banner))
+	if c.sendSeq == 0 || c.modulo != 128 {
+		t.Fatalf("precondition: sendSeq=%d modulo=%d, want >0 and 128", c.sendSeq, c.modulo)
+	}
+	sentAfterBanner := len(rec.sent)
+
+	// Peer missed the UA and downgrades to SABM (mod-8).
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf))
+
+	if len(rec.connected) != 1 {
+		t.Fatalf("connected = %v, want ONE indication (fallback is a retransmit)", rec.connected)
+	}
+	if n := countType(rec, ax25.UA); n != 2 {
+		t.Fatalf("UA count = %d, want 2", n)
+	}
+	if c.modulo != 8 {
+		t.Fatalf("modulo = %d, want 8 (fallback adopted)", c.modulo)
+	}
+	// Exactly one fresh re-delivery, from N(S)=0, encoded mod-8.
+	var fresh []*ax25.Frame
+	for _, f := range rec.sent[sentAfterBanner:] {
+		if f.Type == ax25.I {
+			fresh = append(fresh, f)
+		}
+	}
+	if len(fresh) != 1 {
+		t.Fatalf("I-frames re-sent after fallback = %d, want exactly 1 (the banner, re-delivered once)", len(fresh))
+	}
+	if fresh[0].NS != 0 || int(fresh[0].Modulo) != 8 {
+		t.Fatalf("re-sent frame NS=%d modulo=%d, want N(S)=0 under mod-8", fresh[0].NS, fresh[0].Modulo)
+	}
+	if string(fresh[0].Info) != banner {
+		t.Fatalf("re-sent payload = %q, want the full banner %q", string(fresh[0].Info), banner)
+	}
+	if c.recvSeq != 0 {
+		t.Fatalf("recvSeq = %d, want 0", c.recvSeq)
+	}
+}
+
+// TestSABMRetransmitAfterFoldDoesNotRepush: after the fold re-delivered the
+// banner, further same-modulo SABM retransmits must NOT re-push it — the
+// modulo-change guard keeps the storm case bounded. T1, not the SABM, is the
+// retransmission path.
+func TestSABMRetransmitAfterFoldDoesNotRepush(t *testing.T) {
+	tbl, rec, _ := newHarness(1200)
+	setV22(tbl, 0)
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	tbl.SendData(c, 0xF0, []byte("[WL2K-5.0-B2FWIHJM$]\r"))
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf)) // fold re-delivers
+	iframesFolded := countType(rec, ax25.I)
+	if iframesFolded == 0 {
+		t.Fatal("precondition: fold should have re-delivered the banner")
+	}
+	// Two more SABMs at the same (now mod-8) modulo: retransmits, not a flip.
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf))
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf))
+
+	if n := countType(rec, ax25.I); n != iframesFolded {
+		t.Fatalf("I-frames = %d after same-modulo retransmits, want %d (no re-push per SABM)", n, iframesFolded)
+	}
+	if n := countType(rec, ax25.UA); n != 4 {
+		t.Fatalf("UA count = %d, want 4 (the SABME plus every SABM answered)", n)
+	}
+}
+
+// TestT1RetransmissionWorksAfterFold: the whole point of the fold — after
+// adopting mod-8 with an unacked mod-128 banner, the data-phase T1 must be able
+// to retransmit the re-queued frames. Under the bare modulo swap,
+// retransmitRange would parse the stored mod-128 raws under mod-8 and stall.
+func TestT1RetransmissionWorksAfterFold(t *testing.T) {
+	tbl, rec, clk := newHarness(1200)
+	setV22(tbl, 0)
+	tbl.OnFrame(0, mkFrame(ax25.SABME, "N0CALL-2", "KU0HN-10", pf))
+	c := tbl.Get(0, "KU0HN-10", "N0CALL-2")
+	tbl.SendData(c, 0xF0, []byte("[WL2K-5.0-B2FWIHJM$]\r"))
+	tbl.OnFrame(0, mkFrame(ax25.SABM, "N0CALL-2", "KU0HN-10", pf)) // fold
+	folded := countType(rec, ax25.I)
+	if folded == 0 {
+		t.Fatal("precondition: fold should have re-delivered the banner")
+	}
+	// Data-phase T1: poll #1 sends only an RR enquiry, poll #2 retransmits.
+	// t1Value doubles between polls (Karn), so advance one T1 at a time.
+	for polls := 0; countType(rec, ax25.I) == folded && polls < 4; polls++ {
+		clk.advance(c.t1Value + time.Second)
+	}
+	if n := countType(rec, ax25.I); n <= folded {
+		t.Fatalf("I-frames = %d after T1 retransmit polls, want > %d — T1 retransmission stalled after the fold", n, folded)
+	}
+	// The retransmitted frames are still the banner, from N(S)=0, mod-8.
+	var retrans []*ax25.Frame
+	for _, f := range rec.sent {
+		if f.Type == ax25.I {
+			retrans = append(retrans, f)
+		}
+	}
+	last := retrans[len(retrans)-1]
+	if last.NS != 0 || int(last.Modulo) != 8 || string(last.Info) != "[WL2K-5.0-B2FWIHJM$]\r" {
+		t.Fatalf("last retransmitted frame: NS=%d modulo=%d info=%q, want the banner from N(S)=0 mod-8",
+			last.NS, last.Modulo, string(last.Info))
+	}
+}

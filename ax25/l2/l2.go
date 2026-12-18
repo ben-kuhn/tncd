@@ -1154,7 +1154,9 @@ func (t *Table) establishIncoming(port int, f *ax25.Frame, src, dst string, retu
 	// re-fired Connected and reset the link's timers on every flip; a peer that
 	// could never complete then piled up a session every few seconds until the
 	// client's stream pool exhausted and the gateway went deaf. Adopt whatever
-	// modulo the peer now wants and leave the established session alone.
+	// modulo the peer now wants — and when the modulo CHANGES, fold the send
+	// pipeline to match (foldSendWindow); leave the established session (hook
+	// indications, Owner, timers) alone.
 	//
 	// Do NOT proactively retransmit the outstanding banner here. Each SABM(E)
 	// resets the peer's V(R); re-pushing the banner on every one produced a burst
@@ -1162,9 +1164,9 @@ func (t *Table) establishIncoming(port int, f *ax25.Frame, src, dst string, retu
 	// rejection, one layer down. Any unacked banner frames are redelivered by
 	// normal T1 retransmission from N(S)=lastAcked at an RTT-paced cadence, which
 	// is the only path that ever re-sent them, so dropping the explicit push
-	// loses no delivery and removes the storm.
+	// loses no delivery and removes the storm. (The one-time modulo fold below is
+	// the exception: the stored frames cannot survive a modulo change as-is.)
 	if c.State == Connected && c.recvSeq == 0 {
-		c.modulo = modulo
 		c.setupRetransmits++
 		// A peer that has re-sent its connect more than N2 times without ever
 		// acking our UA or delivering a frame is not going to. Reap the session
@@ -1177,6 +1179,9 @@ func (t *Table) establishIncoming(port int, f *ax25.Frame, src, dst string, retu
 			}
 			t.removeConn(c)
 			return
+		}
+		if c.modulo != modulo {
+			t.foldSendWindow(c, modulo)
 		}
 		ua := respFrame(src, dst, returnVia, ax25.UA, f.PF)
 		t.sendFrame(port, ua)
@@ -1212,6 +1217,49 @@ func (t *Table) establishIncoming(port int, f *ax25.Frame, src, dst string, retu
 	if t.hooks.Connected != nil {
 		c.incoming = true
 		t.hooks.Connected(c, true)
+	}
+}
+
+// foldSendWindow adopts a new modulo on a Connected link whose peer is still in
+// setup (the establishIncoming retransmit path, recvSeq == 0): a peer doing the
+// v2.2→v2.0 fallback flips mod-128 to mod-8 mid-handshake while our banner
+// I-frames are still unacked. Two things break if the modulo is just swapped:
+//
+//   - retransmitRange parses the stored retransmitBuf raws with the CURRENT
+//     modulo, and the control-field layout differs (mod-8 I/S frames are one
+//     control byte, mod-128 two), so a mod-128 frame misparses — or fails to —
+//     under mod-8 and T1 retransmission stalls or sends garbage;
+//   - the peer, still retransmitting its connect, never entered the data phase:
+//     its V(S)/V(R) are 0 and it expects our data starting at N(S)=0.
+//
+// So the unacked payloads are collected in send order (parsed under the OLD
+// modulo, before it changes), re-queued at the head of the outbound queue, and
+// the send window restarts at 0; drainOutbound then puts them on the air as
+// fresh I-frames under the new modulo. This runs on the one-time modulo
+// adoption, not per retransmit: a same-modulo retransmit storm leaves the
+// pipeline untouched (TestSABMERetransmitStormDoesNotRepushBanner), and a
+// modulo flapping back and forth re-queues at most the current window.
+func (t *Table) foldSendWindow(c *Conn, modulo uint8) {
+	old := c.modulo
+	var requeue []outEntry
+	for seq := c.lastAcked; seq != c.sendSeq; seq = (seq + 1) % old {
+		raw, ok := c.retransmitBuf[seq]
+		if !ok {
+			continue
+		}
+		if orig, err := ax25.ParseModulo(raw, int(old)); err == nil {
+			requeue = append(requeue, outEntry{pid: orig.PID, data: orig.Info})
+		}
+		delete(c.retransmitBuf, seq)
+		delete(c.iframeTimestamps, seq)
+	}
+	c.modulo = modulo
+	c.sendSeq = 0
+	c.lastAcked = 0
+	c.unacked = 0
+	if len(requeue) > 0 {
+		c.outQueue = append(requeue, c.outQueue...)
+		t.drainOutbound(c)
 	}
 }
 
