@@ -358,6 +358,119 @@ func TestIncomingConnectOwnerByRegistration(t *testing.T) {
 	}
 }
 
+// TestSABMRetransmitStormSingleIndication is the bridge-level companion to the
+// l2 retransmit-dedup tests: when a peer retransmits its SABM because it never
+// heard our UA, the owning AGWPE client must see exactly ONE 'C' indication.
+// A second 'C' makes RMS Packet open a second B2F session on the one address
+// pair and inject a duplicate protocol banner mid-stream — the double-session
+// failure that kills a Winlink gateway.
+func TestSABMRetransmitStormSingleIndication(t *testing.T) {
+	eng := engine.New()
+	go eng.Run()
+	defer eng.Stop()
+
+	fp := newFakePort(true)
+	var b *Bridge
+	onLoop(t, eng, func() { b = makeBridge(t, eng, fp) })
+
+	clientA := newFakeClient(false, "KU0HN-10")
+	onLoop(t, eng, func() { b.AddClient(clientA) })
+
+	sabm := func() []byte {
+		return (&ax25.Frame{
+			Src:     mustAddr("N0CALL-2"),
+			Dst:     mustAddr("KU0HN-10"),
+			Type:    ax25.SABM,
+			PF:      true,
+			Command: true,
+		}).Bytes()
+	}
+	// A deaf peer re-sending its connect: T1 expired, our UA never landed.
+	for i := 0; i < 3; i++ {
+		onLoop(t, eng, func() {
+			b.OnKISSFrame(kiss.RXFrame{Port: 0, Data: sabm()})
+		})
+	}
+
+	got := clientA.getSent()
+	if len(got) != 1 {
+		t.Fatalf("clientA got %d frames (kinds %v), want exactly 1", len(got), kindsOf(got))
+	}
+	if got[0].kind != 'C' {
+		t.Fatalf("clientA kind = %c, want C", got[0].kind)
+	}
+}
+
+// TestReconnectAfterDataSignalsDThenC: an incoming SABM that arrives after the
+// peer has moved data is a genuine reconnect, not a retransmit. The owning
+// client must see 'd' (old session ended) BEFORE 'C' (new session began) — a
+// silent replace leaks a session at the frontend per reconnect until its stream
+// pool exhausts.
+func TestReconnectAfterDataSignalsDThenC(t *testing.T) {
+	eng := engine.New()
+	go eng.Run()
+	defer eng.Stop()
+
+	fp := newFakePort(true)
+	var b *Bridge
+	onLoop(t, eng, func() { b = makeBridge(t, eng, fp) })
+
+	clientA := newFakeClient(false, "KU0HN-10")
+	onLoop(t, eng, func() { b.AddClient(clientA) })
+
+	sabm := func() []byte {
+		return (&ax25.Frame{
+			Src:     mustAddr("N0CALL-2"),
+			Dst:     mustAddr("KU0HN-10"),
+			Type:    ax25.SABM,
+			PF:      true,
+			Command: true,
+		}).Bytes()
+	}
+	iframe := func() []byte {
+		return (&ax25.Frame{
+			Src:     mustAddr("N0CALL-2"),
+			Dst:     mustAddr("KU0HN-10"),
+			Type:    ax25.I,
+			NS:      0,
+			NR:      0,
+			PF:      true,
+			Command: true,
+			PID:     0xF0,
+			Info:    []byte("hello"),
+		}).Bytes()
+	}
+
+	// Establish, move data (recvSeq advances), then reconnect with no DISC.
+	onLoop(t, eng, func() { b.OnKISSFrame(kiss.RXFrame{Port: 0, Data: sabm()}) })
+	onLoop(t, eng, func() { b.OnKISSFrame(kiss.RXFrame{Port: 0, Data: iframe()}) })
+	onLoop(t, eng, func() { b.OnKISSFrame(kiss.RXFrame{Port: 0, Data: sabm()}) })
+
+	want := []byte{'C', 'D', 'd', 'C'}
+	got := clientA.getSent()
+	if len(got) != len(want) {
+		t.Fatalf("clientA got %v, want kinds %v", kindsOf(got), want)
+	}
+	for i, wantKind := range want {
+		if got[i].kind != wantKind {
+			t.Fatalf("clientA indication %d = %c, want %c (full sequence %v)",
+				i, got[i].kind, wantKind, kindsOf(got))
+		}
+	}
+	if want := "*** DISCONNECTED From Station N0CALL-2\r"; string(got[2].data) != want {
+		t.Fatalf("disconnect msg = %q, want %q", string(got[2].data), want)
+	}
+}
+
+// kindsOf is a test helper summarizing an agwpeSend slice.
+func kindsOf(sends []agwpeSend) []byte {
+	kinds := make([]byte, len(sends))
+	for i, s := range sends {
+		kinds[i] = s.kind
+	}
+	return kinds
+}
+
 // TestClientRemovalDisconnectsOwned: when the owning client is removed,
 // a DISC command frame must reach the (fake) port TX.
 func TestClientRemovalDisconnectsOwned(t *testing.T) {

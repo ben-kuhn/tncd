@@ -1233,6 +1233,8 @@ func lens(frames []*ax25.Frame) []int {
 		out[i] = len(f.Info)
 	}
 	return out
+}
+
 // TestSABMERetransmitDoesNotDoubleIndicate is the regression test for the
 // double-session bug: the repeater was identifying, Direwolf could not key so it
 // cached our first UA for ~10s, the peer's T1 fired and it retransmitted the
